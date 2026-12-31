@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user study preferences, daily goals, streaks, and cumulative focus stats.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Display name shown on leaderboards and profile." },
+        "friendCode": { "type": "string", "description": "Unique uppercase shareable code for adding friends." },
+        "dailyGoalMinutes": { "type": "integer", "description": "Target daily study focus minutes." },
+        "preferredMode": { "type": "string", "enum": ["STRICT", "MODERATE", "FLEXIBLE"], "description": "Default distraction blocking mode." },
+        "currentStreakDays": { "type": "integer", "description": "Consecutive study days streak." },
+        "longestStreakDays": { "type": "integer", "description": "Highest achieved consecutive study streak." },
+        "lastStudyDate": { "type": "string", "description": "Last date studied formatted as YYYY-MM-DD or empty string." },
+        "totalMinutes": { "type": "integer", "description": "All-time focus minutes completed." },
+        "weeklyMinutes": { "type": "integer", "description": "Focus minutes completed in currentWeekKey." },
+        "weeklySessions": { "type": "integer", "description": "Number of focus sessions in currentWeekKey." },
+        "strictSessions": { "type": "integer", "description": "Number of completed Strict Mode sessions." },
+        "xpPoints": { "type": "integer", "description": "Cumulative focus experience points." },
+        "currentWeekKey": { "type": "string", "description": "ISO week identifier such as 2026-W53." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "friendCode", "dailyGoalMinutes", "preferredMode", "currentStreakDays", "longestStreakDays", "lastStudyDate", "totalMinutes", "weeklyMinutes", "weeklySessions", "strictSessions", "xpPoints", "currentWeekKey", "createdAt", "updatedAt"]
+    },
+    "FocusSession": {
+      "title": "FocusSession",
+      "description": "Individual recorded study focus timer session.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "subject": { "type": "string", "description": "Study subject or focus label." },
+        "mode": { "type": "string", "enum": ["STRICT", "MODERATE", "FLEXIBLE"], "description": "Blocking mode active during the session." },
+        "plannedMinutes": { "type": "integer", "description": "Configured session duration in minutes." },
+        "actualMinutes": { "type": "integer", "description": "Actual minutes studied before completion or early stop." },
+        "completed": { "type": "boolean", "description": "Whether the full planned session was completed." },
+        "dateKey": { "type": "string", "description": "Calendar day key formatted as YYYY-MM-DD." },
+        "weekKey": { "type": "string", "description": "ISO week key such as 2026-W53." },
+        "xpEarned": { "type": "integer", "description": "XP earned for this session." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "subject", "mode", "plannedMinutes", "actualMinutes", "completed", "dateKey", "weekKey", "xpEarned", "createdAt"]
+    },
+    "AppBlockRule": {
+      "title": "AppBlockRule",
+      "description": "User-configured distracting app limit and per-mode blocking rule.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "appName": { "type": "string", "description": "Human-readable name of the distracting app." },
+        "packageName": { "type": "string", "description": "Android package name for UsageStats lookup." },
+        "category": { "type": "string", "description": "App category such as Social, Video, Games, or Messaging." },
+        "dailyLimitMinutes": { "type": "integer", "description": "Configured daily usage cap in minutes." },
+        "enabled": { "type": "boolean", "description": "Whether blocking and limits are currently enabled." },
+        "blockInStrict": { "type": "boolean", "description": "Block during Strict Mode sessions." },
+        "blockInModerate": { "type": "boolean", "description": "Block during Moderate Mode sessions." },
+        "blockInFlexible": { "type": "boolean", "description": "Nudge during Flexible Mode sessions." },
+        "usedTodayMinutes": { "type": "integer", "description": "Tracked foreground minutes used today." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "appName", "packageName", "category", "dailyLimitMinutes", "enabled", "blockInStrict", "blockInModerate", "blockInFlexible", "usedTodayMinutes", "createdAt", "updatedAt"]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "Link to a friend added via shareable friend code.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "friendUid": { "type": "string", "description": "Target friend's Firebase Auth UID." },
+        "friendName": { "type": "string", "description": "Cached friend display name." },
+        "friendCode": { "type": "string", "description": "Friend's shareable code." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "friendUid", "friendName", "friendCode", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII leaderboard profile for global and friend study rankings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "User Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Public display name." },
+        "friendCode": { "type": "string", "description": "Shareable uppercase friend code." },
+        "preferredMode": { "type": "string", "enum": ["STRICT", "MODERATE", "FLEXIBLE"], "description": "User preferred blocking mode." },
+        "currentStreakDays": { "type": "integer", "description": "Current consecutive study streak." },
+        "longestStreakDays": { "type": "integer", "description": "Best consecutive study streak." },
+        "totalMinutes": { "type": "integer", "description": "All-time focus minutes." },
+        "weeklyMinutes": { "type": "integer", "description": "Current week focus minutes." },
+        "weeklySessions": { "type": "integer", "description": "Current week session count." },
+        "strictSessions": { "type": "integer", "description": "Completed strict sessions count." },
+        "xpPoints": { "type": "integer", "description": "Total XP points." },
+        "currentWeekKey": { "type": "string", "description": "ISO week identifier such as 2026-W53." },
+        "visible": { "type": "boolean", "description": "Whether entry appears on global leaderboard." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "friendCode", "preferredMode", "currentStreakDays", "longestStreakDays", "totalMinutes", "weeklyMinutes", "weeklySessions", "strictSessions", "xpPoints", "currentWeekKey", "visible", "createdAt", "updatedAt"]
+    },
+    "FriendCodeMapping": {
+      "title": "FriendCodeMapping",
+      "description": "O(1) lookup document mapping an uppercase friend code to a public UID and display name.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Public display name." },
+        "friendCode": { "type": "string", "description": "Uppercase shareable friend code matching document ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "friendCode", "createdAt"]
+    },
+    "WeeklyChallenge": {
+      "title": "WeeklyChallenge",
+      "description": "Shared weekly study challenge that users can create, join, and track.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string", "description": "Creator Firebase Auth UID." },
+        "title": { "type": "string", "description": "Challenge headline." },
+        "description": { "type": "string", "description": "Challenge goal summary." },
+        "weekKey": { "type": "string", "description": "ISO week key such as 2026-W53." },
+        "targetType": { "type": "string", "enum": ["MINUTES", "STREAK_DAYS", "STRICT_SESSIONS"], "description": "Metric tracked for completion." },
+        "targetValue": { "type": "integer", "description": "Numeric goal to complete the challenge." },
+        "xpReward": { "type": "integer", "description": "Bonus XP awarded upon completion." },
+        "participantCount": { "type": "integer", "description": "Number of participants joined." },
+        "active": { "type": "boolean", "description": "Whether the challenge is active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["creatorId", "title", "description", "weekKey", "targetType", "targetValue", "xpReward", "participantCount", "active", "createdAt", "updatedAt"]
+    },
+    "ChallengeProgress": {
+      "title": "ChallengeProgress",
+      "description": "Owner-scoped progress toward a joined weekly challenge.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "challengeId": { "type": "string", "description": "ID of the parent WeeklyChallenge document." },
+        "title": { "type": "string", "description": "Cached challenge title." },
+        "weekKey": { "type": "string", "description": "ISO week key." },
+        "targetType": { "type": "string", "enum": ["MINUTES", "STREAK_DAYS", "STRICT_SESSIONS"], "description": "Metric tracked." },
+        "targetValue": { "type": "integer", "description": "Goal threshold." },
+        "currentValue": { "type": "integer", "description": "User's current progress value." },
+        "xpReward": { "type": "integer", "description": "Bonus XP upon completion." },
+        "completed": { "type": "boolean", "description": "Whether user has reached targetValue." },
+        "joinedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "challengeId", "title", "weekKey", "targetType", "targetValue", "currentValue", "xpReward", "completed", "joinedAt", "updatedAt"]
+    },
+    "ChallengeMember": {
+      "title": "ChallengeMember",
+      "description": "Public non-PII participant progress entry inside a shared weekly group challenge.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Participant Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Participant public display name." },
+        "challengeId": { "type": "string", "description": "Parent WeeklyChallenge document ID." },
+        "currentValue": { "type": "integer", "description": "Participant current progress toward challenge target." },
+        "completed": { "type": "boolean", "description": "Whether participant completed their goal." },
+        "joinedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "challengeId", "currentValue", "completed", "joinedAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner-scoped study profile, streak summary, and daily goal."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/FocusSession" },
+      "description": "Owner-scoped completed and early-stopped focus sessions."
+    },
+    "/users/{userId}/app_rules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AppBlockRule" },
+      "description": "Owner-scoped distracting app block rules and daily usage limits."
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendEntry" },
+      "description": "Owner-scoped friend references for the friends leaderboard."
+    },
+    "/users/{userId}/challenge_progress/{challengeId}": {
+      "schema": { "$ref": "#/entities/ChallengeProgress" },
+      "description": "Owner-scoped progress toward joined weekly challenges."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public non-PII study ranking entries for Global and Friends leaderboards."
+    },
+    "/friend_codes/{code}": {
+      "schema": { "$ref": "#/entities/FriendCodeMapping" },
+      "description": "Lookup table mapping a shareable friend code to a non-PII UID and display name."
+    },
+    "/challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/WeeklyChallenge" },
+      "description": "Shared weekly study challenges available to all signed-in users."
+    },
+    "/challenges/{challengeId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ChallengeMember" },
+      "description": "Participant progress entries for group rankings inside a weekly challenge."
+    }
+  }
+}

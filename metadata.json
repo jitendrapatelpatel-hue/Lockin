@@ -1,0 +1,6 @@
+{
+  "name": "LockIn",
+  "description": "Deep-study focus timer and distracting app blocker with strict, moderate, and flexible modes, usage analytics, daily streaks, friend leaderboard, and weekly challenges.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

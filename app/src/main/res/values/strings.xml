@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">LockIn</string>
+    <string name="tagline">Reclaim your attention. Master long study sessions.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="nav_focus">Focus</string>
+    <string name="nav_block">Block</string>
+    <string name="nav_stats">Stats</string>
+    <string name="nav_social">Social</string>
+    <string name="mode_strict">Strict</string>
+    <string name="mode_moderate">Moderate</string>
+    <string name="mode_flexible">Flexible</string>
+    <string name="mode_strict_desc">Hard lock during focus. No pause bypass. Reflection required to end early.</string>
+    <string name="mode_moderate_desc">Blocked during focus with one 5-min emergency break and 80% warnings.</string>
+    <string name="mode_flexible_desc">Mindful nudges and daily limit reminders without hard lockout.</string>
+    <string name="start_focus">Start Focus</string>
+    <string name="pause_focus">Pause</string>
+    <string name="resume_focus">Resume</string>
+    <string name="end_session">End</string>
+    <string name="complete_session">Complete</string>
+    <string name="enable_usage_access">Enable Usage Access</string>
+    <string name="usage_access_desc">Grant optional Android Usage Access so LockIn can display live screen time for tracked distracting apps.</string>
+    <string name="add_app_rule">Add App</string>
+    <string name="add_friend">Add Friend</string>
+    <string name="create_challenge">New Challenge</string>
+    <string name="share_friend_code">Share Friend Code</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="accessibility_service_label">LockIn App Blocker</string>
+    <string name="accessibility_service_description">Detects only the app package opened in the foreground so LockIn can block social media, games, and over-limit apps even when closed from Recents. Does not read screen text, messages, or passwords.</string>
+</resources>

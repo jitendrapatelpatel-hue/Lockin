@@ -1,0 +1,445 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMode(mode) {
+      return mode in ['STRICT', 'MODERATE', 'FLEXIBLE'];
+    }
+
+    function isValidTargetType(targetType) {
+      return targetType in ['MINUTES', 'STREAK_DAYS', 'STRICT_SESSIONS'];
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             data.friendCode is string && data.friendCode.size() >= 4 && data.friendCode.size() <= 12 &&
+             data.dailyGoalMinutes is int && data.dailyGoalMinutes >= 10 && data.dailyGoalMinutes <= 720 &&
+             isValidMode(data.preferredMode) &&
+             data.currentStreakDays is int && data.currentStreakDays >= 0 && data.currentStreakDays <= 10000 &&
+             data.longestStreakDays is int && data.longestStreakDays >= 0 && data.longestStreakDays <= 10000 &&
+             data.lastStudyDate is string && data.lastStudyDate.size() <= 10 &&
+             data.totalMinutes is int && data.totalMinutes >= 0 && data.totalMinutes <= 10000000 &&
+             data.weeklyMinutes is int && data.weeklyMinutes >= 0 && data.weeklyMinutes <= 10080 &&
+             data.weeklySessions is int && data.weeklySessions >= 0 && data.weeklySessions <= 1000 &&
+             data.strictSessions is int && data.strictSessions >= 0 && data.strictSessions <= 100000 &&
+             data.xpPoints is int && data.xpPoints >= 0 && data.xpPoints <= 100000000 &&
+             data.currentWeekKey is string && data.currentWeekKey.size() >= 4 && data.currentWeekKey.size() <= 12 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFocusSession(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40 &&
+             isValidMode(data.mode) &&
+             data.plannedMinutes is int && data.plannedMinutes >= 1 && data.plannedMinutes <= 240 &&
+             data.actualMinutes is int && data.actualMinutes >= 1 && data.actualMinutes <= 240 &&
+             data.completed is bool &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
+             data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 12 &&
+             data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 1000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAppBlockRule(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 40 &&
+             data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 30 &&
+             data.dailyLimitMinutes is int && data.dailyLimitMinutes >= 5 && data.dailyLimitMinutes <= 360 &&
+             data.enabled is bool &&
+             data.blockInStrict is bool &&
+             data.blockInModerate is bool &&
+             data.blockInFlexible is bool &&
+             data.usedTodayMinutes is int && data.usedTodayMinutes >= 0 && data.usedTodayMinutes <= 1440 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFriendEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.friendUid is string && isValidId(data.friendUid) &&
+             data.friendName is string && data.friendName.size() >= 1 && data.friendName.size() <= 40 &&
+             data.friendCode is string && data.friendCode.size() >= 4 && data.friendCode.size() <= 12 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             data.friendCode is string && data.friendCode.size() >= 4 && data.friendCode.size() <= 12 &&
+             isValidMode(data.preferredMode) &&
+             data.currentStreakDays is int && data.currentStreakDays >= 0 && data.currentStreakDays <= 10000 &&
+             data.longestStreakDays is int && data.longestStreakDays >= 0 && data.longestStreakDays <= 10000 &&
+             data.totalMinutes is int && data.totalMinutes >= 0 && data.totalMinutes <= 10000000 &&
+             data.weeklyMinutes is int && data.weeklyMinutes >= 0 && data.weeklyMinutes <= 10080 &&
+             data.weeklySessions is int && data.weeklySessions >= 0 && data.weeklySessions <= 1000 &&
+             data.strictSessions is int && data.strictSessions >= 0 && data.strictSessions <= 100000 &&
+             data.xpPoints is int && data.xpPoints >= 0 && data.xpPoints <= 100000000 &&
+             data.currentWeekKey is string && data.currentWeekKey.size() >= 4 && data.currentWeekKey.size() <= 12 &&
+             data.visible is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFriendCode(data, code) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             data.friendCode is string && data.friendCode == code &&
+             data.friendCode.size() >= 4 && data.friendCode.size() <= 12 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidChallenge(data) {
+      return data.creatorId is string && isValidId(data.creatorId) &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 60 &&
+             data.description is string && data.description.size() <= 160 &&
+             data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 12 &&
+             isValidTargetType(data.targetType) &&
+             data.targetValue is int && data.targetValue >= 1 && data.targetValue <= 3000 &&
+             data.xpReward is int && data.xpReward >= 50 && data.xpReward <= 2000 &&
+             data.participantCount is int && data.participantCount >= 0 && data.participantCount <= 100000 &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChallengeProgress(data, userId, challengeId) {
+      return data.userId is string && data.userId == userId &&
+             data.challengeId is string && data.challengeId == challengeId &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 60 &&
+             data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 12 &&
+             isValidTargetType(data.targetType) &&
+             data.targetValue is int && data.targetValue >= 1 && data.targetValue <= 3000 &&
+             data.currentValue is int && data.currentValue >= 0 && data.currentValue <= 10000 &&
+             data.xpReward is int && data.xpReward >= 50 && data.xpReward <= 2000 &&
+             data.completed is bool &&
+             isValidTimestamp(data.joinedAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChallengeMember(data, challengeId, memberUid) {
+      return data.userId is string && data.userId == memberUid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             data.challengeId is string && data.challengeId == challengeId &&
+             data.currentValue is int && data.currentValue >= 0 && data.currentValue <= 10000 &&
+             data.completed is bool &&
+             isValidTimestamp(data.joinedAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private user profile & settings
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'friendCode', 'dailyGoalMinutes',
+                         'preferredMode', 'currentStreakDays', 'longestStreakDays',
+                         'lastStudyDate', 'totalMinutes', 'weeklyMinutes',
+                         'weeklySessions', 'strictSessions', 'xpPoints',
+                         'currentWeekKey', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'friendCode', 'dailyGoalMinutes',
+                         'preferredMode', 'currentStreakDays', 'longestStreakDays',
+                         'lastStudyDate', 'totalMinutes', 'weeklyMinutes',
+                         'weeklySessions', 'strictSessions', 'xpPoints',
+                         'currentWeekKey', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().friendCode == existing().friendCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'dailyGoalMinutes', 'preferredMode',
+                         'currentStreakDays', 'longestStreakDays', 'lastStudyDate',
+                         'totalMinutes', 'weeklyMinutes', 'weeklySessions',
+                         'strictSessions', 'xpPoints', 'currentWeekKey', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Owner-scoped focus sessions
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'subject', 'mode', 'plannedMinutes',
+                           'actualMinutes', 'completed', 'dateKey', 'weekKey',
+                           'xpEarned', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'subject', 'mode', 'plannedMinutes',
+                           'actualMinutes', 'completed', 'dateKey', 'weekKey',
+                           'xpEarned', 'createdAt'
+                         ]) &&
+                         isValidFocusSession(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+
+      // 3. Owner-scoped distracting app rules & daily limits
+      match /app_rules/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(ruleId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'appName', 'packageName', 'category',
+                           'dailyLimitMinutes', 'enabled', 'blockInStrict',
+                           'blockInModerate', 'blockInFlexible',
+                           'usedTodayMinutes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'appName', 'packageName', 'category',
+                           'dailyLimitMinutes', 'enabled', 'blockInStrict',
+                           'blockInModerate', 'blockInFlexible',
+                           'usedTodayMinutes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidAppBlockRule(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(ruleId) &&
+                         isValidAppBlockRule(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'appName', 'category', 'dailyLimitMinutes', 'enabled',
+                           'blockInStrict', 'blockInModerate', 'blockInFlexible',
+                           'usedTodayMinutes', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(ruleId);
+      }
+
+      // 4. Owner-scoped friend list
+      match /friends/{friendUid} {
+        allow get: if isOwner(userId) && isValidId(friendUid);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(friendUid) &&
+                         incoming().keys().hasAll(['userId', 'friendUid', 'friendName', 'friendCode', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'friendUid', 'friendName', 'friendCode', 'createdAt']) &&
+                         incoming().friendUid == friendUid &&
+                         isValidFriendEntry(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(friendUid);
+      }
+
+      // 5. Owner-scoped weekly challenge progress
+      match /challenge_progress/{challengeId} {
+        allow get: if isOwner(userId) && isValidId(challengeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(challengeId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'challengeId', 'title', 'weekKey',
+                           'targetType', 'targetValue', 'currentValue',
+                           'xpReward', 'completed', 'joinedAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'challengeId', 'title', 'weekKey',
+                           'targetType', 'targetValue', 'currentValue',
+                           'xpReward', 'completed', 'joinedAt', 'updatedAt'
+                         ]) &&
+                         isValidChallengeProgress(incoming(), userId, challengeId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(challengeId) &&
+                         isValidChallengeProgress(incoming(), userId, challengeId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().challengeId == existing().challengeId &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'currentValue', 'completed', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(challengeId);
+      }
+    }
+
+    // 6. Public non-PII leaderboard entries
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.visible == true && request.query.limit <= 50;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'friendCode', 'preferredMode',
+                         'currentStreakDays', 'longestStreakDays', 'totalMinutes',
+                         'weeklyMinutes', 'weeklySessions', 'strictSessions',
+                         'xpPoints', 'currentWeekKey', 'visible',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'friendCode', 'preferredMode',
+                         'currentStreakDays', 'longestStreakDays', 'totalMinutes',
+                         'weeklyMinutes', 'weeklySessions', 'strictSessions',
+                         'xpPoints', 'currentWeekKey', 'visible',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidLeaderboardEntry(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidLeaderboardEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().friendCode == existing().friendCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'preferredMode', 'currentStreakDays',
+                         'longestStreakDays', 'totalMinutes', 'weeklyMinutes',
+                         'weeklySessions', 'strictSessions', 'xpPoints',
+                         'currentWeekKey', 'visible', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // 7. O(1) friend code lookup (no listing allowed)
+    match /friend_codes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(code) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'friendCode', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'friendCode', 'createdAt']) &&
+                       isValidFriendCode(incoming(), code);
+
+      allow update: if isSignedIn() &&
+                       isValidId(code) &&
+                       isValidFriendCode(incoming(), code) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().friendCode == existing().friendCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+
+      allow delete: if isSignedIn() && isValidId(code) && existing().userId == request.auth.uid;
+    }
+
+    // 8. Shared weekly challenges
+    match /challenges/{challengeId} {
+      allow get: if isSignedIn() && isValidId(challengeId);
+      allow list: if isSignedIn() && resource.data.active == true && request.query.limit <= 50;
+
+      allow create: if isSignedIn() &&
+                       isValidId(challengeId) &&
+                       incoming().keys().hasAll([
+                         'creatorId', 'title', 'description', 'weekKey',
+                         'targetType', 'targetValue', 'xpReward',
+                         'participantCount', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'creatorId', 'title', 'description', 'weekKey',
+                         'targetType', 'targetValue', 'xpReward',
+                         'participantCount', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().creatorId == request.auth.uid &&
+                       isValidChallenge(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(challengeId) &&
+                       isValidChallenge(incoming()) &&
+                       incoming().creatorId == existing().creatorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Creator updates challenge details
+                         (existing().creatorId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'description', 'active', 'participantCount', 'updatedAt'
+                          ])) ||
+                         // Action 2: Participant joins or leaves (participantCount +/- 1)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'updatedAt']) &&
+                          (incoming().participantCount == existing().participantCount + 1 ||
+                           incoming().participantCount == existing().participantCount - 1))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(challengeId) && existing().creatorId == request.auth.uid;
+
+      // Group standings for each weekly challenge (non-PII, owner-only writes)
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(challengeId) && isValidId(memberUid);
+        allow list: if isSignedIn() && resource.data.challengeId == challengeId && request.query.limit <= 50;
+
+        allow create: if isOwner(memberUid) &&
+                         isValidId(challengeId) &&
+                         isValidId(memberUid) &&
+                         incoming().keys().hasAll([
+                           'userId', 'displayName', 'challengeId',
+                           'currentValue', 'completed', 'joinedAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'displayName', 'challengeId',
+                           'currentValue', 'completed', 'joinedAt', 'updatedAt'
+                         ]) &&
+                         isValidChallengeMember(incoming(), challengeId, memberUid);
+
+        allow update: if isOwner(memberUid) &&
+                         isValidId(challengeId) &&
+                         isValidId(memberUid) &&
+                         isValidChallengeMember(incoming(), challengeId, memberUid) &&
+                         incoming().userId == existing().userId &&
+                         incoming().challengeId == existing().challengeId &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'currentValue', 'completed', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(memberUid) && isValidId(challengeId) && isValidId(memberUid);
+      }
+    }
+  }
+}
