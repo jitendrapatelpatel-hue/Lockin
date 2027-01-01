@@ -70,7 +70,7 @@ class BlockedOverlayActivity : ComponentActivity() {
     private fun renderIntent(intent: Intent?) {
         val appName = intent?.getStringExtra(EXTRA_APP_NAME) ?: "This app"
         val modeName = intent?.getStringExtra(EXTRA_MODE_NAME) ?: "Strict"
-        val reason = intent?.getStringExtra(EXTRA_REASON) ?: "Blocked by LockIn Always-On Guard."
+        val reason = intent?.getStringExtra(EXTRA_REASON) ?: "Blocked by lockd Always-On Guard."
         val usedMin = intent?.getIntExtra(EXTRA_USED_MIN, 0) ?: 0
         val capMin = intent?.getIntExtra(EXTRA_CAP_MIN, 0) ?: 0
         val sessionActive = intent?.getBooleanExtra(EXTRA_SESSION_ACTIVE, false) ?: false
@@ -229,7 +229,7 @@ private fun BlockedShieldScreen(
             ) {
                 Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                Text("Open LockIn")
+                Text("Open lockd")
             }
         }
     }

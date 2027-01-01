@@ -24,14 +24,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +48,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -66,11 +68,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.AmbientSound
 import com.example.data.AppBlockRule
 import com.example.data.DateKeys
 import com.example.data.FocusMode
 import com.example.data.FocusSession
 import com.example.data.LockInCatalog
+import com.example.data.TimerKind
 import com.example.data.UserProfile
 import com.example.data.formatClock
 import com.example.data.formatDuration
@@ -90,27 +94,36 @@ fun FocusScreen(
     profile: UserProfile?,
     sessions: List<FocusSession>,
     appRules: List<AppBlockRule>,
+    ambientSound: AmbientSound,
+    audioVolume: Float,
+    alwaysOnEnabled: Boolean,
+    trackedTodayMinutes: Long = 0L,
+    onToggleAlwaysOn: (Boolean) -> Unit,
+    onSelectTimerKind: (TimerKind) -> Unit,
+    onSelectAmbientSound: (AmbientSound) -> Unit,
+    onAudioVolumeChange: (Float) -> Unit,
     onSelectMode: (FocusMode) -> Unit,
     onSelectPreset: (Int) -> Unit,
     onSelectSubject: (String) -> Unit,
     onConfigureCustom: (minutes: Int, subject: String, rounds: Int, breakMinutes: Int) -> Unit,
     onStart: () -> Unit,
     onPauseOrBreak: () -> Unit,
-    onCompleteOrEnd: (completed: Boolean) -> Unit,
-    onQuickLog: (minutes: Int, subject: String, mode: FocusMode) -> Unit,
+    onAbandonEarly: () -> Unit,
+    onStopStopwatch: () -> Unit,
     onDismissBanner: () -> Unit,
     onOpenBlocker: () -> Unit,
 ) {
     var showCustomSheet by remember { mutableStateOf(false) }
-    var showQuickLogDialog by remember { mutableStateOf(false) }
     var showStrictExitDialog by remember { mutableStateOf(false) }
 
     val accent = modeAccentColor(timer.mode)
     val extras = LocalLockInColors.current
 
     val todayKey = remember { DateKeys.todayKey() }
-    val todayMinutes = remember(sessions, todayKey) {
-        sessions.filter { it.dateKey == todayKey }.sumOf { it.actualMinutes }
+    val liveSessionMin = if (timer.activeSession && !timer.isBreakPhase) timer.elapsedMinutes.toLong() else 0L
+    val todayMinutes = remember(sessions, todayKey, liveSessionMin, trackedTodayMinutes) {
+        val fsMin = sessions.filter { it.dateKey == todayKey }.sumOf { it.actualMinutes }
+        maxOf(fsMin, trackedTodayMinutes, fsMin + liveSessionMin)
     }
     val goalMinutes = (profile?.dailyGoalMinutes ?: 120L).coerceAtLeast(10L)
     val goalProgress = (todayMinutes.toFloat() / goalMinutes.toFloat()).coerceIn(0f, 1f)
@@ -134,6 +147,60 @@ fun FocusScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // Master App Blocker ON/OFF Switch (includes YouTube Shorts guard)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (alwaysOnEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (alwaysOnEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.outlineVariant,
+                        RoundedCornerShape(18.dp),
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = if (alwaysOnEnabled) "lockd blocker active" else "lockd blocker paused",
+                        tint = if (alwaysOnEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (alwaysOnEnabled) "lockd Blocker ON" else "lockd Blocker OFF",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (alwaysOnEnabled) {
+                                "Blocking distracting apps & YouTube Shorts"
+                            } else {
+                                "All blocking & YouTube Shorts guard paused"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (alwaysOnEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = alwaysOnEnabled,
+                        onCheckedChange = onToggleAlwaysOn,
+                        modifier = Modifier.testTag("master_blocker_switch"),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
             // Today's Daily Goal Progress Strip
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -231,9 +298,9 @@ fun FocusScreen(
                             )
                             Text(
                                 text = when (mode) {
-                                    FocusMode.STRICT -> "0m Social/Games"
-                                    FocusMode.MODERATE -> "Max 15m / day"
-                                    FocusMode.FLEXIBLE -> "Max 30m / day"
+                                    FocusMode.STRICT -> "YT Study only"
+                                    FocusMode.MODERATE -> "Max 30m / day"
+                                    FocusMode.FLEXIBLE -> "No limit"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (selected) mAccent else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -252,6 +319,24 @@ fun FocusScreen(
                 color = accent,
                 textAlign = TextAlign.Center,
             )
+
+            // Timer Kind Selector: Timer / Pomodoro / Stopwatch
+            if (!timer.activeSession) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    TimerKind.entries.forEach { kind ->
+                        FilterChip(
+                            selected = timer.timerKind == kind,
+                            onClick = { onSelectTimerKind(kind) },
+                            label = { Text(kind.label, maxLines = 1) },
+                            modifier = Modifier.testTag("timer_kind_${kind.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
 
             // Completion Celebration Banner
             AnimatedVisibility(
@@ -319,10 +404,10 @@ fun FocusScreen(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = if (timer.paused && timer.breakRemainingSeconds > 0) {
-                            formatClock(timer.breakRemainingSeconds)
-                        } else {
-                            formatClock(timer.remainingSeconds)
+                        text = when {
+                            timer.timerKind == TimerKind.STOPWATCH -> formatClock(timer.elapsedStopwatchSeconds)
+                            timer.paused && timer.breakRemainingSeconds > 0 -> formatClock(timer.breakRemainingSeconds)
+                            else -> formatClock(timer.remainingSeconds)
                         },
                         style = MaterialTheme.typography.displayLarge.copy(
                             fontFamily = NumericFontFamily,
@@ -334,11 +419,17 @@ fun FocusScreen(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = when {
+                            timer.isBreakPhase -> "Pomodoro break · Round ${timer.currentRound}/${timer.roundsTarget}"
                             timer.paused && timer.breakRemainingSeconds > 0 -> "Emergency break"
                             timer.paused -> "Paused · Flexible nudge"
+                            timer.timerKind == TimerKind.STOPWATCH && timer.running -> {
+                                val minDone = timer.elapsedStopwatchSeconds / 60
+                                if (minDone >= 5) "XP ready (${minDone}m logged)" else "XP unlocks at 5m elapsed"
+                            }
+                            timer.timerKind == TimerKind.STOPWATCH -> "Stopwatch · 5m min for XP"
                             timer.running && timer.roundsTarget > 1 -> "Round ${timer.currentRound} of ${timer.roundsTarget}"
-                            timer.running -> "${timer.mode.displayName} shield active"
-                            else -> "Ready · ${timer.plannedMinutes} min session"
+                            timer.running -> "Runs in background · Full XP on finish"
+                            else -> "Ready · ${timer.plannedMinutes} min ${timer.timerKind.label.lowercase()}"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -425,34 +516,45 @@ fun FocusScreen(
                         }
                     }
 
-                    Button(
-                        onClick = { onCompleteOrEnd(true) },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(54.dp)
-                            .testTag("complete_session_button"),
-                    ) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Finish & Save", style = MaterialTheme.typography.titleSmall)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            if (timer.mode == FocusMode.STRICT) showStrictExitDialog = true
-                            else onCompleteOrEnd(false)
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .height(54.dp)
-                            .testTag("end_early_button"),
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "End session early", tint = extras.strictAccent)
+                    if (timer.timerKind == TimerKind.STOPWATCH) {
+                        val eligible = timer.elapsedStopwatchSeconds >= 300
+                        Button(
+                            onClick = onStopStopwatch,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (eligible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = if (eligible) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .testTag("stop_stopwatch_button"),
+                        ) {
+                            Icon(if (eligible) Icons.Rounded.CheckCircle else Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (eligible) "Finish Stopwatch" else "Stop (0 XP · <5m)", style = MaterialTheme.typography.titleSmall)
+                        }
+                    } else {
+                        // Anti-cheat: NO early "Finish & Save" XP button — user earns XP only when timer completes!
+                        OutlinedButton(
+                            onClick = {
+                                if (timer.mode == FocusMode.STRICT) showStrictExitDialog = true
+                                else onAbandonEarly()
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .testTag("end_early_button"),
+                        ) {
+                            Icon(Icons.Rounded.Stop, contentDescription = "End session early", tint = extras.strictAccent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (timer.mode == FocusMode.STRICT) "Exit Strict (0 XP)" else "End Early (0 XP)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = extras.strictAccent,
+                            )
+                        }
                     }
                 }
             }
@@ -477,27 +579,25 @@ fun FocusScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            // Quick Timer Presets
-            if (!timer.activeSession) {
+            // Quick Timer Presets (hidden for Stopwatch)
+            if (!timer.activeSession && timer.timerKind != TimerKind.STOPWATCH) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "TIMER PRESETS",
+                        text = if (timer.timerKind == TimerKind.POMODORO) "POMODORO PRESETS" else "TIMER PRESETS",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(
-                        onClick = { showQuickLogDialog = true },
-                        modifier = Modifier.testTag("quick_log_button"),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Quick Log")
-                    }
+                    Text(
+                        text = "XP only at 00:00",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -552,7 +652,93 @@ fun FocusScreen(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
+
+            // Ambient Focus Music Selector (Real Offline AudioTrack Synthesizer)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "FOCUS AUDIO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AmbientSound.entries.forEach { sound ->
+                    FilterChip(
+                        selected = ambientSound == sound,
+                        onClick = { onSelectAmbientSound(sound) },
+                        label = { Text(sound.label, maxLines = 1) },
+                        modifier = Modifier.testTag("ambient_${sound.name.lowercase()}"),
+                    )
+                }
+            }
+            AnimatedVisibility(visible = ambientSound != AmbientSound.OFF) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VolumeUp,
+                                    contentDescription = "Focus audio volume",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = ambientSound.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = "${(audioVolume * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = NumericFontFamily),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = audioVolume,
+                            onValueChange = onAudioVolumeChange,
+                            valueRange = 0f..1f,
+                            modifier = Modifier.testTag("audio_volume_slider"),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
 
             // Protected Apps Shield Summary Card
             Surface(
@@ -585,12 +771,12 @@ fun FocusScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (protectedCount == 0) "Social & Games Auto-Guard (${timer.mode.displayName} Mode)" else "$protectedCount apps guarded in ${timer.mode.displayName} Mode",
+                            text = if (protectedCount == 0) "No Apps Pre-Blocked" else "$protectedCount apps guarded in ${timer.mode.displayName} Mode",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = if (protectedCount == 0) "Tap to turn on Accessibility Blocker & keep guard active 24/7" else "Tap to check Always-On status and adjust daily limits",
+                            text = if (protectedCount == 0) "Tap to pick apps from your phone to block" else "Tap to check Always-On status and adjust daily limits",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -616,24 +802,12 @@ fun FocusScreen(
         )
     }
 
-    if (showQuickLogDialog) {
-        QuickLogDialog(
-            defaultSubject = timer.subject,
-            defaultMode = timer.mode,
-            onDismiss = { showQuickLogDialog = false },
-            onLog = { min, subj, mode ->
-                onQuickLog(min, subj, mode)
-                showQuickLogDialog = false
-            },
-        )
-    }
-
     if (showStrictExitDialog) {
         StrictReflectionExitDialog(
             onStayFocused = { showStrictExitDialog = false },
             onConfirmExit = {
                 showStrictExitDialog = false
-                onCompleteOrEnd(false)
+                onAbandonEarly()
             },
         )
     }
@@ -816,7 +990,7 @@ private fun StrictReflectionExitDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Take a breath before breaking your focus streak. Exiting early awards 50% XP and does not count as a completed Strict session.",
+                    "Take a breath before breaking your focus session. Exiting before the timer reaches 00:00 awards 0 XP and does not update your streak.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (countdown > 0) {

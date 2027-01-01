@@ -259,7 +259,7 @@ fun AuthScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
-                        contentDescription = "LockIn emblem",
+                        contentDescription = "lockd emblem",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp),
                     )
@@ -273,44 +273,35 @@ fun AuthScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // Hero artwork
+            // Official lockd brand mark
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(24.dp))
+                    .size(124.dp)
+                    .clip(RoundedCornerShape(28.dp))
                     .border(
                         1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                        RoundedCornerShape(24.dp),
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                        RoundedCornerShape(28.dp),
                     ),
+                contentAlignment = Alignment.Center,
             ) {
-                val previewPainter = if (LocalInspectionMode.current) {
-                    painterResource(R.drawable.img_auth_hero)
+                val logoPreview = if (LocalInspectionMode.current) {
+                    painterResource(R.drawable.img_launcher_lockd)
                 } else null
                 AsyncImage(
-                    model = R.drawable.img_auth_hero,
-                    contentDescription = "Calm glowing emerald focus ring illustration",
-                    placeholder = previewPainter,
-                    error = previewPainter,
+                    model = R.drawable.img_launcher_lockd,
+                    contentDescription = "lockd padlock logo",
+                    placeholder = logoPreview,
+                    error = logoPreview,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.55f))
-                            )
-                        )
-                )
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
 
             Text(
-                text = "LockIn",
+                text = "lockd",
                 style = MaterialTheme.typography.displayLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,

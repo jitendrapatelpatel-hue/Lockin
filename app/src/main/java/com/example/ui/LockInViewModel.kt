@@ -5,11 +5,18 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.FocusAudioPlayer
+import com.example.blocking.AppBlockerService
+import com.example.blocking.BlockConfigStore
+import com.example.blocking.PersistedTimerSnapshot
+import com.example.data.AmbientSound
 import com.example.data.AppBlockRule
+import com.example.data.AppThemePreset
 import com.example.data.ChallengeMember
 import com.example.data.ChallengeProgress
 import com.example.data.ChallengeTargetType
 import com.example.data.ChallengeTemplate
+import com.example.data.DailyStudyActivity
 import com.example.data.DateKeys
 import com.example.data.FocusMode
 import com.example.data.FocusSession
@@ -17,9 +24,12 @@ import com.example.data.FriendEntry
 import com.example.data.LeaderboardEntry
 import com.example.data.LockInRepository
 import com.example.data.PresetDistractingApp
+import com.example.data.StudyAnalyticsStore
+import com.example.data.TimerKind
 import com.example.data.UsageStatsHelper
 import com.example.data.UserProfile
 import com.example.data.WeeklyChallenge
+import com.example.widget.LockInWidgetProvider
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -42,40 +52,66 @@ sealed interface UiState<out T> {
 }
 
 data class TimerState(
+    val timerKind: TimerKind = TimerKind.COUNTDOWN,
     val plannedMinutes: Int = 50,
     val totalSeconds: Int = 50 * 60,
     val remainingSeconds: Int = 50 * 60,
+    val elapsedStopwatchSeconds: Int = 0,
     val subject: String = "Deep Study",
     val mode: FocusMode = FocusMode.STRICT,
     val running: Boolean = false,
     val paused: Boolean = false,
     val breakUsedThisSession: Boolean = false,
     val breakRemainingSeconds: Int = 0,
+    val isBreakPhase: Boolean = false,
     val flexibleNudgeShown: Boolean = false,
     val completedBannerXp: Long? = null,
     val roundsTarget: Int = 1,
     val currentRound: Int = 1,
-    val breakMinutes: Int = 10,
+    val breakMinutes: Int = 5,
+    val longBreakMinutes: Int = 15,
 ) {
     val activeSession: Boolean get() = running || paused
     val progress: Float
-        get() = if (totalSeconds <= 0) 0f
-        else (1f - remainingSeconds.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
+        get() = when (timerKind) {
+            TimerKind.STOPWATCH -> ((elapsedStopwatchSeconds % 3600) / 3600f).coerceIn(0f, 1f)
+            else -> if (totalSeconds <= 0) 0f
+            else (1f - remainingSeconds.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
+        }
     val elapsedMinutes: Int
-        get() = ((totalSeconds - remainingSeconds) / 60).coerceAtLeast(1)
+        get() = when (timerKind) {
+            TimerKind.STOPWATCH -> elapsedStopwatchSeconds / 60
+            else -> ((totalSeconds - remainingSeconds) / 60).coerceAtLeast(0)
+        }
 }
 
 class LockInViewModel(
     private val repository: LockInRepository,
     val currentUserId: String,
     private val initialDisplayName: String,
+    private val appContext: Context? = null,
 ) : ViewModel() {
 
     private val _timer = MutableStateFlow(TimerState())
     val timer: StateFlow<TimerState> = _timer.asStateFlow()
 
-    private val _darkTheme = MutableStateFlow(true)
-    val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
+    private val _themePreset = MutableStateFlow(
+        appContext?.let { ctx ->
+            val saved = BlockConfigStore.getThemePresetName(ctx)
+            AppThemePreset.entries.firstOrNull { it.name == saved } ?: AppThemePreset.OBSIDIAN
+        } ?: AppThemePreset.OBSIDIAN
+    )
+    val themePreset: StateFlow<AppThemePreset> = _themePreset.asStateFlow()
+
+    val darkTheme: StateFlow<Boolean> = _themePreset
+        .map { it.isDark }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    private val _ambientSound = MutableStateFlow(AmbientSound.OFF)
+    val ambientSound: StateFlow<AmbientSound> = _ambientSound.asStateFlow()
+
+    private val _audioVolume = MutableStateFlow(FocusAudioPlayer.getVolume())
+    val audioVolume: StateFlow<Float> = _audioVolume.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -86,9 +122,15 @@ class LockInViewModel(
     private val _liveUsageByPackage = MutableStateFlow<Map<String, Int>>(emptyMap())
     val liveUsageByPackage: StateFlow<Map<String, Int>> = _liveUsageByPackage.asStateFlow()
 
+    private val _studyActivity = MutableStateFlow(DailyStudyActivity())
+    val studyActivity: StateFlow<DailyStudyActivity> = _studyActivity.asStateFlow()
+
     private var timerJob: Job? = null
     private var breakJob: Job? = null
-    private var targetEndRealtimeMs: Long = 0L
+    private var targetEndEpochMs: Long = 0L
+    private var stopwatchStartEpochMs: Long = 0L
+    private var activeSessionToken: String = ""
+    private var lastAnalyticsFlushMs: Long = 0L
 
     private fun <T> Flow<T>.toUiState(tag: String, fallback: String): StateFlow<UiState<T>> =
         this.map<T, UiState<T>> { UiState.Success(it) }
@@ -155,10 +197,38 @@ class LockInViewModel(
     }
 
     init {
+        refreshStudyActivity()
         viewModelScope.launch {
             repository.ensureProfileInitialized(initialDisplayName)
                 .onFailure { _toastMessage.value = "Sync note: ${it.localizedMessage}" }
         }
+    }
+
+    fun refreshStudyActivity(rules: List<AppBlockRule> = (appRulesState.value as? UiState.Success)?.data.orEmpty()) {
+        val ctx = appContext ?: return
+        val pkgs = rules.map { it.packageName }
+        _studyActivity.value = StudyAnalyticsStore.loadSnapshot(ctx, pkgs)
+    }
+
+    private fun flushCurrentStudyProgress(snap: TimerState = _timer.value, force: Boolean = false) {
+        val ctx = appContext ?: return
+        if (snap.isBreakPhase || activeSessionToken.isBlank()) return
+        val elapsedSec = when (snap.timerKind) {
+            TimerKind.STOPWATCH -> snap.elapsedStopwatchSeconds
+            else -> (snap.totalSeconds - snap.remainingSeconds).coerceAtLeast(0)
+        }
+        if (elapsedSec <= 0) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastAnalyticsFlushMs < 4_000L) return
+        lastAnalyticsFlushMs = now
+        StudyAnalyticsStore.flushSessionProgress(
+            context = ctx,
+            sessionToken = activeSessionToken,
+            elapsedSeconds = elapsedSec,
+            subject = snap.subject,
+            mode = snap.mode,
+        )
+        refreshStudyActivity()
     }
 
     fun clearToast() {
@@ -170,7 +240,24 @@ class LockInViewModel(
     }
 
     fun toggleDarkTheme() {
-        _darkTheme.update { !it }
+        val next = if (_themePreset.value.isDark) AppThemePreset.LIGHT else AppThemePreset.OBSIDIAN
+        selectThemePreset(next)
+    }
+
+    fun selectThemePreset(preset: AppThemePreset) {
+        _themePreset.value = preset
+        appContext?.let { BlockConfigStore.setThemePresetName(it, preset.name) }
+    }
+
+    fun selectAmbientSound(sound: AmbientSound) {
+        _ambientSound.value = sound
+        FocusAudioPlayer.play(sound)
+    }
+
+    fun setAudioVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        _audioVolume.value = clamped
+        FocusAudioPlayer.setVolume(clamped)
     }
 
     // --- UsageStats Refresh ---
@@ -178,11 +265,13 @@ class LockInViewModel(
     fun refreshUsageStats(context: Context, rules: List<AppBlockRule>) {
         val granted = UsageStatsHelper.hasUsageStatsPermission(context)
         _hasUsageAccess.value = granted
+        refreshStudyActivity(rules)
         if (!granted) return
         viewModelScope.launch {
             val packages = rules.map { it.packageName }
             val stats = UsageStatsHelper.queryTodayUsageMinutes(context, packages)
             _liveUsageByPackage.value = stats
+            refreshStudyActivity(rules)
             // Persist fresh usage onto matching rules when values changed
             for (rule in rules) {
                 val realMin = stats[rule.packageName] ?: continue
@@ -194,6 +283,32 @@ class LockInViewModel(
     }
 
     // --- Timer & Blocking Modes ---
+
+    fun selectTimerKind(kind: TimerKind) {
+        if (_timer.value.activeSession) {
+            _toastMessage.value = "End or complete the active session before switching timer type."
+            return
+        }
+        val defaultMin = when (kind) {
+            TimerKind.POMODORO -> 25
+            TimerKind.COUNTDOWN -> 50
+            TimerKind.STOPWATCH -> 0
+        }
+        val defaultRounds = if (kind == TimerKind.POMODORO) 4 else 1
+        _timer.update {
+            it.copy(
+                timerKind = kind,
+                plannedMinutes = if (kind == TimerKind.STOPWATCH) 5 else defaultMin,
+                totalSeconds = defaultMin * 60,
+                remainingSeconds = defaultMin * 60,
+                elapsedStopwatchSeconds = 0,
+                roundsTarget = defaultRounds,
+                currentRound = 1,
+                isBreakPhase = false,
+                completedBannerXp = null,
+            )
+        }
+    }
 
     fun selectMode(mode: FocusMode) {
         if (_timer.value.activeSession) {
@@ -216,7 +331,13 @@ class LockInViewModel(
         }
     }
 
-    fun configureCustomTimer(minutes: Int, subject: String, rounds: Int, breakMinutes: Int) {
+    fun configureCustomTimer(
+        minutes: Int,
+        subject: String,
+        rounds: Int,
+        breakMinutes: Int,
+        longBreakMinutes: Int = 15,
+    ) {
         if (_timer.value.activeSession) return
         val safeMin = minutes.coerceIn(5, 180)
         _timer.update {
@@ -225,34 +346,213 @@ class LockInViewModel(
                 totalSeconds = safeMin * 60,
                 remainingSeconds = safeMin * 60,
                 subject = subject.trim().ifBlank { "Deep Study" }.take(40),
-                roundsTarget = rounds.coerceIn(1, 6),
+                roundsTarget = rounds.coerceIn(1, 8),
                 currentRound = 1,
-                breakMinutes = breakMinutes.coerceIn(5, 30),
+                breakMinutes = breakMinutes.coerceIn(1, 30),
+                longBreakMinutes = longBreakMinutes.coerceIn(5, 45),
+                isBreakPhase = false,
                 completedBannerXp = null,
             )
         }
+    }
+
+    fun launchScheduledSession(minutes: Int, subject: String, mode: FocusMode) {
+        if (_timer.value.activeSession) {
+            _toastMessage.value = "A session is already active."
+            return
+        }
+        _timer.update {
+            it.copy(
+                timerKind = TimerKind.COUNTDOWN,
+                plannedMinutes = minutes.coerceIn(5, 240),
+                totalSeconds = minutes.coerceIn(5, 240) * 60,
+                remainingSeconds = minutes.coerceIn(5, 240) * 60,
+                subject = subject.take(40),
+                mode = mode,
+                roundsTarget = 1,
+                currentRound = 1,
+                isBreakPhase = false,
+                completedBannerXp = null,
+            )
+        }
+        startTimer()
     }
 
     fun selectSubject(subject: String) {
         _timer.update { it.copy(subject = subject.take(40)) }
     }
 
+    private fun persistTimerState(snap: TimerState) {
+        val ctx = appContext ?: return
+        BlockConfigStore.saveTimerSnapshot(
+            ctx,
+            PersistedTimerSnapshot(
+                running = snap.running,
+                paused = snap.paused,
+                timerKind = snap.timerKind,
+                plannedMinutes = snap.plannedMinutes,
+                subject = snap.subject,
+                mode = snap.mode,
+                targetEndEpochMs = targetEndEpochMs,
+                startEpochMs = stopwatchStartEpochMs,
+                remainingSeconds = snap.remainingSeconds,
+                elapsedStopwatchSeconds = snap.elapsedStopwatchSeconds,
+                roundsTarget = snap.roundsTarget,
+                currentRound = snap.currentRound,
+                breakMinutes = snap.breakMinutes,
+                longBreakMinutes = snap.longBreakMinutes,
+                isBreakPhase = snap.isBreakPhase,
+                sessionToken = activeSessionToken,
+            )
+        )
+        LockInWidgetProvider.updateAllWidgets(ctx)
+        if (snap.running || BlockConfigStore.isProtectionEnabled(ctx)) {
+            AppBlockerService.start(ctx)
+        }
+    }
+
+    fun syncTimerFromBackground() {
+        val ctx = appContext ?: return
+        val saved = BlockConfigStore.loadTimerSnapshot(ctx) ?: return
+        val now = System.currentTimeMillis()
+
+        // 1. Timer genuinely finished in background while app was closed/cleared from Recents!
+        if (saved.pendingCompletion && saved.pendingCompletedMinutes > 0) {
+            if (saved.sessionToken.isNotBlank()) {
+                StudyAnalyticsStore.flushSessionProgress(
+                    context = ctx,
+                    sessionToken = saved.sessionToken,
+                    elapsedSeconds = saved.pendingCompletedMinutes * 60,
+                    subject = saved.pendingSubject,
+                    mode = saved.pendingMode,
+                )
+            }
+            BlockConfigStore.clearPendingTimerCompletion(ctx)
+            awardCompletedSession(
+                subject = saved.pendingSubject,
+                mode = saved.pendingMode,
+                plannedMinutes = saved.pendingCompletedMinutes,
+                actualMinutes = saved.pendingCompletedMinutes,
+            )
+            refreshStudyActivity()
+            return
+        }
+
+        if (saved.sessionToken.isNotBlank()) {
+            activeSessionToken = saved.sessionToken
+        }
+        refreshStudyActivity()
+        if (!saved.running && !saved.paused) return
+
+        // 2. Active countdown/pomodoro that elapsed past targetEndEpochMs while closed
+        if (saved.running && saved.timerKind != TimerKind.STOPWATCH && saved.targetEndEpochMs in 1..now) {
+            targetEndEpochMs = 0L
+            BlockConfigStore.clearTimerSnapshot(ctx)
+            if (saved.isBreakPhase) {
+                val nextRound = if (saved.currentRound < saved.roundsTarget) saved.currentRound + 1 else 1
+                _timer.update {
+                    it.copy(
+                        running = false,
+                        paused = false,
+                        isBreakPhase = false,
+                        currentRound = nextRound,
+                        remainingSeconds = saved.plannedMinutes * 60,
+                        totalSeconds = saved.plannedMinutes * 60,
+                    )
+                }
+                _toastMessage.value = "Break finished! Ready for round $nextRound."
+            } else {
+                awardCompletedSession(
+                    subject = saved.subject,
+                    mode = saved.mode,
+                    plannedMinutes = saved.plannedMinutes,
+                    actualMinutes = saved.plannedMinutes,
+                )
+            }
+            return
+        }
+
+        // 3. Resume running/paused UI cleanly from persisted timestamps
+        if (saved.running && timerJob?.isActive != true) {
+            if (saved.timerKind == TimerKind.STOPWATCH) {
+                stopwatchStartEpochMs = saved.startEpochMs
+                val elapsed = ((now - saved.startEpochMs) / 1000L).toInt().coerceAtLeast(0)
+                _timer.update {
+                    it.copy(
+                        timerKind = saved.timerKind,
+                        plannedMinutes = saved.plannedMinutes,
+                        subject = saved.subject,
+                        mode = saved.mode,
+                        running = true,
+                        paused = false,
+                        elapsedStopwatchSeconds = elapsed,
+                        roundsTarget = saved.roundsTarget,
+                        currentRound = saved.currentRound,
+                        breakMinutes = saved.breakMinutes,
+                        longBreakMinutes = saved.longBreakMinutes,
+                        isBreakPhase = false,
+                    )
+                }
+                launchStopwatchLoop()
+            } else {
+                targetEndEpochMs = saved.targetEndEpochMs
+                val remSec = ((saved.targetEndEpochMs - now + 999L) / 1000L).toInt().coerceAtLeast(1)
+                _timer.update {
+                    it.copy(
+                        timerKind = saved.timerKind,
+                        plannedMinutes = saved.plannedMinutes,
+                        totalSeconds = if (saved.isBreakPhase) saved.breakMinutes * 60 else saved.plannedMinutes * 60,
+                        remainingSeconds = remSec,
+                        subject = saved.subject,
+                        mode = saved.mode,
+                        running = true,
+                        paused = false,
+                        roundsTarget = saved.roundsTarget,
+                        currentRound = saved.currentRound,
+                        breakMinutes = saved.breakMinutes,
+                        longBreakMinutes = saved.longBreakMinutes,
+                        isBreakPhase = saved.isBreakPhase,
+                    )
+                }
+                launchCountdownLoop()
+            }
+        }
+    }
+
     fun startTimer() {
         val current = _timer.value
         if (current.running) return
         breakJob?.cancel()
-        val secs = if (current.remainingSeconds > 0) current.remainingSeconds else current.plannedMinutes * 60
-        targetEndRealtimeMs = SystemClock.elapsedRealtime() + secs * 1000L
-        _timer.update {
-            it.copy(
+        val now = System.currentTimeMillis()
+        if (activeSessionToken.isBlank() || !current.paused) {
+            activeSessionToken = "sess_${now}_${current.subject.hashCode()}"
+        }
+        if (current.timerKind == TimerKind.STOPWATCH) {
+            stopwatchStartEpochMs = now - current.elapsedStopwatchSeconds * 1000L
+            val next = current.copy(
                 running = true,
                 paused = false,
-                remainingSeconds = secs,
-                breakRemainingSeconds = 0,
                 completedBannerXp = null,
                 flexibleNudgeShown = false,
             )
+            _timer.value = next
+            persistTimerState(next)
+            launchStopwatchLoop()
+            return
         }
+        val secs = if (current.remainingSeconds > 0) current.remainingSeconds else current.plannedMinutes * 60
+        targetEndEpochMs = now + secs * 1000L
+        val next = current.copy(
+            running = true,
+            paused = false,
+            remainingSeconds = secs,
+            totalSeconds = if (current.totalSeconds < secs) secs else current.totalSeconds,
+            breakRemainingSeconds = 0,
+            completedBannerXp = null,
+            flexibleNudgeShown = false,
+        )
+        _timer.value = next
+        persistTimerState(next)
         launchCountdownLoop()
     }
 
@@ -269,16 +569,17 @@ class LockInViewModel(
                     _toastMessage.value = "Your 5-minute emergency break was already used."
                     return
                 }
+                flushCurrentStudyProgress(current, force = true)
                 timerJob?.cancel()
                 val breakSecs = current.mode.emergencyPauseMinutes * 60
-                _timer.update {
-                    it.copy(
-                        running = false,
-                        paused = true,
-                        breakUsedThisSession = true,
-                        breakRemainingSeconds = breakSecs,
-                    )
-                }
+                val next = current.copy(
+                    running = false,
+                    paused = true,
+                    breakUsedThisSession = true,
+                    breakRemainingSeconds = breakSecs,
+                )
+                _timer.value = next
+                persistTimerState(next)
                 breakJob?.cancel()
                 breakJob = viewModelScope.launch {
                     var rem = breakSecs
@@ -287,19 +588,31 @@ class LockInViewModel(
                         rem -= 1
                         _timer.update { it.copy(breakRemainingSeconds = rem) }
                     }
-                    // Auto-resume after emergency break ends
                     startTimer()
                 }
             }
             FocusMode.FLEXIBLE -> {
+                flushCurrentStudyProgress(current, force = true)
                 timerJob?.cancel()
-                _timer.update {
-                    it.copy(
-                        running = false,
-                        paused = true,
-                        flexibleNudgeShown = true,
-                    )
-                }
+                val next = current.copy(
+                    running = false,
+                    paused = true,
+                    flexibleNudgeShown = true,
+                )
+                _timer.value = next
+                persistTimerState(next)
+            }
+        }
+    }
+
+    private fun launchStopwatchLoop() {
+        timerJob?.cancel()
+        timerJob = viewModelScope.launch {
+            while (true) {
+                val elapsed = ((System.currentTimeMillis() - stopwatchStartEpochMs) / 1000L).toInt().coerceAtLeast(0)
+                _timer.update { it.copy(elapsedStopwatchSeconds = elapsed) }
+                flushCurrentStudyProgress(_timer.value)
+                delay(250L)
             }
         }
     }
@@ -308,11 +621,12 @@ class LockInViewModel(
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
             while (true) {
-                val remMs = targetEndRealtimeMs - SystemClock.elapsedRealtime()
+                val remMs = targetEndEpochMs - System.currentTimeMillis()
                 val remSecs = ((remMs + 999L) / 1000L).toInt().coerceAtLeast(0)
                 _timer.update { it.copy(remainingSeconds = remSecs) }
+                flushCurrentStudyProgress(_timer.value)
                 if (remSecs <= 0) {
-                    finishSessionInternal(completed = true)
+                    onCountdownReachedZero()
                     break
                 }
                 delay(250L)
@@ -320,67 +634,164 @@ class LockInViewModel(
         }
     }
 
-    fun completeNowOrEndEarly(completed: Boolean) {
+    private fun onCountdownReachedZero() {
+        val snap = _timer.value
+        targetEndEpochMs = 0L
+
+        if (snap.isBreakPhase) {
+            val nextRound = if (snap.currentRound < snap.roundsTarget) snap.currentRound + 1 else 1
+            val next = snap.copy(
+                running = false,
+                paused = false,
+                isBreakPhase = false,
+                currentRound = nextRound,
+                remainingSeconds = snap.plannedMinutes * 60,
+                totalSeconds = snap.plannedMinutes * 60,
+            )
+            _timer.value = next
+            appContext?.let { BlockConfigStore.clearTimerSnapshot(it) }
+            _toastMessage.value = "Break finished! Ready for round $nextRound."
+            return
+        }
+
+        // Real completed focus session -> flush final seconds & award full XP!
+        flushCurrentStudyProgress(snap, force = true)
+        activeSessionToken = ""
+        awardCompletedSession(
+            subject = snap.subject,
+            mode = snap.mode,
+            plannedMinutes = snap.plannedMinutes,
+            actualMinutes = snap.plannedMinutes,
+            startPomodoroBreak = snap.timerKind == TimerKind.POMODORO && snap.currentRound < snap.roundsTarget,
+            completedSnap = snap,
+        )
+    }
+
+    /**
+     * Ends an active Countdown/Pomodoro early WITHOUT awarding XP so XP cannot be faked.
+     */
+    fun abandonSessionEarly() {
+        val snap = _timer.value
+        flushCurrentStudyProgress(snap, force = true)
         timerJob?.cancel()
         breakJob?.cancel()
-        finishSessionInternal(completed = completed)
-    }
-
-    fun quickLogStudy(minutes: Int, subject: String, mode: FocusMode) {
-        val profile = (profileState.value as? UiState.Success)?.data
-        val progress = (challengeProgressState.value as? UiState.Success)?.data.orEmpty()
-        viewModelScope.launch {
-            repository.recordSession(
-                subject = subject,
-                mode = mode,
-                plannedMinutes = minutes,
-                actualMinutes = minutes,
-                completed = true,
-                currentProfile = profile,
-                activeChallengeProgress = progress,
-            ).onSuccess { xp ->
-                _toastMessage.value = "Logged ${minutes}m of $subject (+$xp XP)"
-            }.onFailure {
-                _toastMessage.value = it.localizedMessage ?: "Couldn't save study session."
-            }
-        }
-    }
-
-    private fun finishSessionInternal(completed: Boolean) {
-        val snap = _timer.value
-        val actualMin = if (completed) snap.plannedMinutes else snap.elapsedMinutes
-        val profile = (profileState.value as? UiState.Success)?.data
-        val progress = (challengeProgressState.value as? UiState.Success)?.data.orEmpty()
-
-        val nextRound = if (completed && snap.currentRound < snap.roundsTarget) snap.currentRound + 1 else 1
+        targetEndEpochMs = 0L
+        stopwatchStartEpochMs = 0L
+        activeSessionToken = ""
         _timer.update {
             it.copy(
                 running = false,
                 paused = false,
+                isBreakPhase = false,
                 breakUsedThisSession = false,
                 breakRemainingSeconds = 0,
                 remainingSeconds = snap.plannedMinutes * 60,
                 totalSeconds = snap.plannedMinutes * 60,
-                currentRound = nextRound,
+                elapsedStopwatchSeconds = 0,
+                completedBannerXp = null,
             )
+        }
+        appContext?.let {
+            BlockConfigStore.clearTimerSnapshot(it)
+            LockInWidgetProvider.updateAllWidgets(it)
+        }
+        refreshStudyActivity()
+        _toastMessage.value = "Session stopped · Study time kept in Analytics (0 XP awarded)."
+    }
+
+    /**
+     * Saves a Stopwatch session ONLY if at least 5 real minutes have elapsed.
+     */
+    fun stopStopwatchAndClaimIfEligible() {
+        val snap = _timer.value
+        flushCurrentStudyProgress(snap, force = true)
+        timerJob?.cancel()
+        val elapsedMin = snap.elapsedStopwatchSeconds / 60
+        stopwatchStartEpochMs = 0L
+        activeSessionToken = ""
+        _timer.update {
+            it.copy(
+                running = false,
+                paused = false,
+                elapsedStopwatchSeconds = 0,
+            )
+        }
+        appContext?.let {
+            BlockConfigStore.clearTimerSnapshot(it)
+            LockInWidgetProvider.updateAllWidgets(it)
+        }
+        refreshStudyActivity()
+        if (elapsedMin < 5) {
+            _toastMessage.value = "Study time saved to Analytics · Stopwatch needs 5m for XP."
+            return
+        }
+        awardCompletedSession(
+            subject = snap.subject,
+            mode = snap.mode,
+            plannedMinutes = elapsedMin,
+            actualMinutes = elapsedMin,
+        )
+    }
+
+    private fun awardCompletedSession(
+        subject: String,
+        mode: FocusMode,
+        plannedMinutes: Int,
+        actualMinutes: Int,
+        startPomodoroBreak: Boolean = false,
+        completedSnap: TimerState? = null,
+    ) {
+        val snap = completedSnap ?: _timer.value
+        val profile = (profileState.value as? UiState.Success)?.data
+        val progress = (challengeProgressState.value as? UiState.Success)?.data.orEmpty()
+
+        if (startPomodoroBreak) {
+            val isLong = snap.currentRound % 4 == 0
+            val brkMin = if (isLong) snap.longBreakMinutes else snap.breakMinutes
+            targetEndEpochMs = System.currentTimeMillis() + brkMin * 60_000L
+            val next = snap.copy(
+                running = true,
+                paused = false,
+                isBreakPhase = true,
+                totalSeconds = brkMin * 60,
+                remainingSeconds = brkMin * 60,
+                breakUsedThisSession = false,
+            )
+            _timer.value = next
+            persistTimerState(next)
+            launchCountdownLoop()
+        } else {
+            _timer.update {
+                it.copy(
+                    running = false,
+                    paused = false,
+                    isBreakPhase = false,
+                    breakUsedThisSession = false,
+                    breakRemainingSeconds = 0,
+                    remainingSeconds = it.plannedMinutes * 60,
+                    totalSeconds = it.plannedMinutes * 60,
+                    elapsedStopwatchSeconds = 0,
+                    currentRound = 1,
+                )
+            }
+            appContext?.let {
+                BlockConfigStore.clearTimerSnapshot(it)
+                LockInWidgetProvider.updateAllWidgets(it)
+            }
         }
 
         viewModelScope.launch {
             repository.recordSession(
-                subject = snap.subject,
-                mode = snap.mode,
-                plannedMinutes = snap.plannedMinutes,
-                actualMinutes = actualMin,
-                completed = completed,
+                subject = subject,
+                mode = mode,
+                plannedMinutes = plannedMinutes,
+                actualMinutes = actualMinutes,
+                completed = true,
                 currentProfile = profile,
                 activeChallengeProgress = progress,
             ).onSuccess { xp ->
                 _timer.update { it.copy(completedBannerXp = xp) }
-                _toastMessage.value = if (completed) {
-                    "Session complete! +$xp XP · Streak updated"
-                } else {
-                    "Saved ${actualMin}m progress (+$xp XP)"
-                }
+                _toastMessage.value = "Session complete! +$xp XP · Streak updated"
             }.onFailure {
                 _toastMessage.value = it.localizedMessage ?: "Failed to save session."
             }
@@ -587,10 +998,12 @@ class LockInViewModel(
     }
 
     override fun onCleared() {
+        flushCurrentStudyProgress(_timer.value, force = true)
         super.onCleared()
         timerJob?.cancel()
         breakJob?.cancel()
         membersJob?.cancel()
+        FocusAudioPlayer.stop()
     }
 
     private companion object {

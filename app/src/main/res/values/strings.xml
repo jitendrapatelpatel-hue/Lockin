@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">LockIn</string>
+    <string name="app_name">lockd</string>
     <string name="tagline">Reclaim your attention. Master long study sessions.</string>
     <string name="sign_in_google">Sign in with Google</string>
     <string name="nav_focus">Focus</string>
@@ -18,12 +18,15 @@
     <string name="end_session">End</string>
     <string name="complete_session">Complete</string>
     <string name="enable_usage_access">Enable Usage Access</string>
-    <string name="usage_access_desc">Grant optional Android Usage Access so LockIn can display live screen time for tracked distracting apps.</string>
+    <string name="usage_access_desc">Grant optional Android Usage Access so lockd can display live screen time for tracked distracting apps.</string>
     <string name="add_app_rule">Add App</string>
     <string name="add_friend">Add Friend</string>
     <string name="create_challenge">New Challenge</string>
     <string name="share_friend_code">Share Friend Code</string>
     <string name="sign_out">Sign Out</string>
-    <string name="accessibility_service_label">LockIn App Blocker</string>
-    <string name="accessibility_service_description">Detects only the app package opened in the foreground so LockIn can block social media, games, and over-limit apps even when closed from Recents. Does not read screen text, messages, or passwords.</string>
+    <string name="accessibility_service_label">lockd App Blocker</string>
+    <string name="accessibility_service_description">Monitors user-selected apps, YouTube Shorts/Reels screens, and 18+ browser URLs to protect study focus even when closed from Recents. Does not block normal YouTube videos, ads, or study websites.</string>
+    <string name="notif_listener_label">lockd Notification Blocker</string>
+    <string name="widget_description">Shows your daily lockd focus streak, active blocking mode, and guard status.</string>
+    <string name="device_admin_label">lockd Uninstall Protection</string>
 </resources>

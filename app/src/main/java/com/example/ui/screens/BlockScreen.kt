@@ -55,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import android.Manifest
@@ -71,12 +72,16 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.blocking.BlockConfigStore
+import com.example.blocking.StudyChannelEntry
+import com.example.blocking.YouTubeChannelResolver
 import com.example.data.AppBlockRule
 import com.example.data.FocusMode
 import com.example.data.LockInCatalog
 import com.example.data.PresetDistractingApp
 import com.example.data.UsageStatsHelper
+import kotlinx.coroutines.launch
 import com.example.ui.components.HeroBannerCard
+import com.example.ui.components.InstalledAppsPickerSheet
 import com.example.ui.components.modeAccentColor
 import com.example.ui.components.modeContainerColor
 import com.example.ui.theme.LocalLockInColors
@@ -126,15 +131,13 @@ fun BlockScreen(
         onResult = { granted -> notificationsGranted = granted },
     )
     var showAddSheet by remember { mutableStateOf(false) }
+    var showInstalledPicker by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<AppBlockRule?>(null) }
     var previewMode by remember(activeMode) { mutableStateOf(activeMode) }
     var selectedCategory by remember { mutableStateOf("All") }
 
     val enabledCount = remember(rules) { rules.count { it.enabled } }
     val trackedPackages = remember(rules) { rules.map { it.packageName }.toSet() }
-    val socialAndGamesPresets = remember {
-        LockInCatalog.distractingApps.filter { it.category == "Social" || it.category == "Gaming" }
-    }
     val filteredRules = remember(rules, selectedCategory) {
         if (selectedCategory == "All") rules
         else rules.filter { it.effectiveCategory().equals(selectedCategory, ignoreCase = true) }
@@ -165,9 +168,9 @@ fun BlockScreen(
                     eyebrow = if (sessionActive) "SHIELD ACTIVE · ${activeMode.displayName.uppercase()}" else "MODE LIMIT POLICY",
                     title = "$enabledCount Apps Protected",
                     subtitle = when (previewMode) {
-                        FocusMode.STRICT -> "Strict: 0m allowed for Social Media & Games"
-                        FocusMode.MODERATE -> "Moderate: Max 15m/day allowed for distractions"
-                        FocusMode.FLEXIBLE -> "Flexible: Max 30m/day allowed for distractions"
+                        FocusMode.STRICT -> "Strict: Only apps you select · Shorts & 18+ blocked"
+                        FocusMode.MODERATE -> "Moderate: Max 30m/day on selected apps"
+                        FocusMode.FLEXIBLE -> "Flexible: No app limit · Shorts & 18+ guard active"
                     },
                     accentColor = modeAccentColor(previewMode),
                 )
@@ -207,9 +210,9 @@ fun BlockScreen(
                                 )
                                 Text(
                                     text = when (mode) {
-                                        FocusMode.STRICT -> "0m Social/Games"
-                                        FocusMode.MODERATE -> "≤ 15 min / day"
-                                        FocusMode.FLEXIBLE -> "≤ 30 min / day"
+                                        FocusMode.STRICT -> "Selected: 0m"
+                                        FocusMode.MODERATE -> "Max 30m / day"
+                                        FocusMode.FLEXIBLE -> "No limit"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -293,29 +296,24 @@ fun BlockScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Auto-block Social & Games", style = MaterialTheme.typography.titleSmall)
+                                Text("YouTube & Browser Policy", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "YouTube, Instagram, TikTok, X, Reddit, Roblox & more",
+                                    "YouTube videos & ads stay open (Shorts only). Browsers block 18+ sites only.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Switch(
-                                checked = autoBlockSocialGames,
-                                onCheckedChange = onToggleAutoBlockSocialGames,
-                                modifier = Modifier.testTag("toggle_auto_block_social"),
-                            )
                         }
 
                         GuardPermissionRow(
                             title = "1. Accessibility Blocker",
                             subtitle = if (accessibilityEnabled) "Instantly blocks apps even after clearing Recents"
-                            else "Required · Find LockIn → Turn ON",
+                            else "Required · Find lockd → Turn ON",
                             granted = accessibilityEnabled,
                             actionLabel = "Enable",
                             testTag = "enable_accessibility_button",
@@ -338,8 +336,8 @@ fun BlockScreen(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             GuardPermissionRow(
                                 title = "3. Background Notification",
-                                subtitle = if (notificationsGranted) "Shows active LockIn guard status"
-                                else "Needed to keep LockIn running when cleared",
+                                subtitle = if (notificationsGranted) "Shows active lockd guard status"
+                                else "Needed to keep lockd running when cleared",
                                 granted = notificationsGranted,
                                 actionLabel = "Allow",
                                 testTag = "enable_notifications_button",
@@ -350,44 +348,60 @@ fun BlockScreen(
                         GuardPermissionRow(
                             title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "4. Unrestricted Battery" else "3. Unrestricted Battery",
                             subtitle = if (ignoringBattery) "Protected from background killing"
-                            else "Recommended so OS doesn't stop LockIn",
+                            else "Recommended so OS doesn't stop lockd",
                             granted = ignoringBattery,
                             actionLabel = "Set",
                             testTag = "enable_battery_button",
                             onAction = { BlockConfigStore.openBatteryOptimizationSettings(context) },
                         )
+
+                        val adminEnabled = remember(ignoringBattery, accessibilityEnabled) {
+                            BlockConfigStore.isDeviceAdminEnabled(context)
+                        }
+                        GuardPermissionRow(
+                            title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "5. Prevent Uninstall" else "4. Prevent Uninstall",
+                            subtitle = if (adminEnabled) "Uninstall protection active"
+                            else "Optional Device Admin lock against accidental uninstall",
+                            granted = adminEnabled,
+                            actionLabel = "Enable",
+                            testTag = "enable_uninstall_guard_button",
+                            onAction = { BlockConfigStore.openDeviceAdminActivation(context) },
+                        )
                     }
                 }
             }
 
-            // Action row: Add App + One-Tap Block Social & Games
+            // Advanced Study Protection Card: Reels/Shorts, YouTube Study Mode, Browser Study Mode, Split-Screen
+            item {
+                AdvancedGuardsCard()
+            }
+
+            // Action row: Pick from Phone App List + Add Manual Rule
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Button(
-                        onClick = { showAddSheet = true },
+                        onClick = { showInstalledPicker = true },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("add_app_rule_button"),
+                            .testTag("select_phone_apps_button"),
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Add App Rule")
+                        Text("Pick Phone Apps")
                     }
                     OutlinedButton(
-                        onClick = { onAddPopularPack(socialAndGamesPresets) },
+                        onClick = { showAddSheet = true },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .height(48.dp)
-                            .testTag("block_social_games_button"),
+                            .testTag("add_app_rule_button"),
                     ) {
-                        Icon(Icons.Rounded.SportsEsports, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Social & Games")
+                        Text("Custom")
                     }
                 }
             }
@@ -432,11 +446,11 @@ fun BlockScreen(
                                 modifier = Modifier.size(40.dp),
                             )
                             Text(
-                                text = if (rules.isEmpty()) "Block Social Media & Games" else "No $selectedCategory apps tracked",
+                                text = if (rules.isEmpty()) "No Apps Pre-Blocked" else "No $selectedCategory apps selected",
                                 style = MaterialTheme.typography.titleLarge,
                             )
                             Text(
-                                text = "Tap 'Social & Games' to add Instagram, YouTube, TikTok, X, Reddit, Roblox, Clash Royale, Minecraft & more with automatic mode caps: Strict 0m · Moderate 15m · Flexible 30m.",
+                                text = "You're in full control! Tap 'Pick Phone Apps' above to select any apps or games from your phone that you want lockd to block.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -444,6 +458,7 @@ fun BlockScreen(
                     }
                 }
             } else {
+                val strictRulesLocked = activeMode == FocusMode.STRICT && sessionActive
                 items(filteredRules, key = { it.id.ifBlank { it.packageName } }) { rule ->
                     val used = (liveUsageByPackage[rule.packageName]?.toLong() ?: rule.usedTodayMinutes)
                         .coerceAtLeast(0L)
@@ -451,15 +466,26 @@ fun BlockScreen(
                         rule = rule,
                         usedMinutes = used,
                         activeMode = previewMode,
-                        onToggle = { onToggleRule(rule.id, it) },
-                        onEdit = { editingRule = rule },
-                        onDelete = { onDeleteRule(rule.id) },
+                        strictLocked = strictRulesLocked,
+                        onToggle = { if (!strictRulesLocked) onToggleRule(rule.id, it) },
+                        onEdit = { if (!strictRulesLocked) editingRule = rule },
+                        onDelete = { if (!strictRulesLocked) onDeleteRule(rule.id) },
                     )
                 }
             }
 
             item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+
+    if (showInstalledPicker) {
+        InstalledAppsPickerSheet(
+            alreadyTrackedPackages = trackedPackages,
+            onDismiss = { showInstalledPicker = false },
+            onAddSelected = { selectedList ->
+                onAddPopularPack(selectedList)
+            },
+        )
     }
 
     if (showAddSheet) {
@@ -506,6 +532,7 @@ private fun AppRuleCard(
     rule: AppBlockRule,
     usedMinutes: Long,
     activeMode: FocusMode,
+    strictLocked: Boolean = false,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -577,7 +604,18 @@ private fun AppRuleCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(rule.appName, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                        if (zeroAllowedStrict) {
+                        val isYouTubeStrict = activeMode == FocusMode.STRICT &&
+                            (rule.packageName == "com.google.android.youtube" || rule.appName.equals("YouTube", ignoreCase = true))
+                        if (isYouTubeStrict && rule.enabled) {
+                            Surface(shape = CircleShape, color = extras.moderateContainer) {
+                                Text(
+                                    text = "STUDY ONLY",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = extras.moderateAccent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        } else if (zeroAllowedStrict) {
                             Surface(shape = CircleShape, color = extras.strictContainer) {
                                 Text(
                                     text = "0m ALLOWED",
@@ -586,7 +624,7 @@ private fun AppRuleCard(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
                             }
-                        } else if (overLimit) {
+                        } else if (activeMode != FocusMode.FLEXIBLE && overLimit) {
                             Surface(shape = CircleShape, color = extras.streakContainer) {
                                 Text(
                                     text = "LIMIT HIT",
@@ -600,19 +638,24 @@ private fun AppRuleCard(
                     Text(
                         text = when {
                             !rule.enabled -> "${rule.effectiveCategory()} · Paused"
+                            activeMode == FocusMode.STRICT &&
+                                (rule.packageName == "com.google.android.youtube" || rule.appName.equals("YouTube", ignoreCase = true)) ->
+                                "${rule.effectiveCategory()} · Study channels only (Shorts blocked)"
                             zeroAllowedStrict -> "${rule.effectiveCategory()} · Blocked completely in Strict Mode"
+                            activeMode == FocusMode.FLEXIBLE -> "${rule.effectiveCategory()} · ${usedMinutes}m today · No limit"
                             else -> "${rule.effectiveCategory()} · ${usedMinutes}m / ${effectiveCap}m (${activeMode.displayName} cap)"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = when {
-                            zeroAllowedStrict -> extras.strictAccent
-                            overLimit -> extras.streakAmber
+                            zeroAllowedStrict && !rule.appName.equals("YouTube", ignoreCase = true) -> extras.strictAccent
+                            activeMode != FocusMode.FLEXIBLE && overLimit && !rule.appName.equals("YouTube", ignoreCase = true) -> extras.streakAmber
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     )
                 }
                 Switch(
                     checked = rule.enabled,
+                    enabled = !strictLocked,
                     onCheckedChange = onToggle,
                     modifier = Modifier.testTag("toggle_rule_${rule.appName.lowercase().replace(" ", "_")}"),
                 )
@@ -640,24 +683,24 @@ private fun AppRuleCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ModeCapPill("Strict 0m", extras.strictAccent, extras.strictContainer)
-                    ModeCapPill("Mod ≤15m", extras.moderateAccent, extras.moderateContainer)
-                    ModeCapPill("Flex ≤30m", extras.flexibleAccent, extras.flexibleContainer)
+                    ModeCapPill(if (rule.appName.equals("YouTube", ignoreCase = true)) "Strict: YT Study" else "Strict: 0m", extras.strictAccent, extras.strictContainer)
+                    ModeCapPill("Mod: ≤30m", extras.moderateAccent, extras.moderateContainer)
+                    ModeCapPill("Flex: ∞", extras.flexibleAccent, extras.flexibleContainer)
                 }
                 Row {
-                    IconButton(onClick = onEdit) {
+                    IconButton(onClick = onEdit, enabled = !strictLocked) {
                         Icon(
                             Icons.Rounded.Edit,
                             contentDescription = "Edit ${rule.appName} limit",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (strictLocked) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    IconButton(onClick = onDelete) {
+                    IconButton(onClick = onDelete, enabled = !strictLocked) {
                         Icon(
                             Icons.Rounded.DeleteOutline,
                             contentDescription = "Delete ${rule.appName} rule",
-                            tint = extras.strictAccent,
+                            tint = if (strictLocked) MaterialTheme.colorScheme.outline else extras.strictAccent,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -706,60 +749,16 @@ private fun AddAppRuleSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Add Social, Game or Distracting App", style = MaterialTheme.typography.headlineMedium)
-
+            Text("Add Custom App Rule", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "SOCIAL MEDIA & GAMES",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                LockInCatalog.distractingApps.chunked(2).forEach { pair ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pair.forEach { preset ->
-                            val already = preset.packageName in trackedPackages
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (already) MaterialTheme.colorScheme.surfaceContainerHighest
-                                else MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                                    .clickable(enabled = !already) { onSelectPreset(preset) },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(preset.appName, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                        Text(
-                                            if (already) "Added" else "${preset.category} · 0/15/30m",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    if (!already) {
-                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-
-            Text(
-                "OR ADD CUSTOM APP",
-                style = MaterialTheme.typography.labelSmall,
+                text = "For installed apps on your phone, use 'Pick Phone Apps' for one-tap selection. Or enter a custom package below.",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(
                 value = customName,
                 onValueChange = { if (it.length <= 40) customName = it },
-                label = { Text("App name (e.g. PUBG Mobile)") },
+                label = { Text("App name") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -910,3 +909,427 @@ private fun GuardPermissionRow(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AdvancedGuardsCard() {
+    val context = LocalContext.current
+    var blockReels by remember { mutableStateOf(BlockConfigStore.isBlockReelsShortsEnabled(context)) }
+    var blockSocialNotifs by remember { mutableStateOf(BlockConfigStore.isBlockSocialNotificationsEnabled(context)) }
+    var notifListenerGranted by remember { mutableStateOf(BlockConfigStore.isNotificationListenerEnabled(context)) }
+    var webBlocker by remember { mutableStateOf(BlockConfigStore.isWebsiteBlockerEnabled(context)) }
+    var googleSafeSearch by remember { mutableStateOf(BlockConfigStore.isGoogleSafeSearchEnabled(context)) }
+    var splitBlock by remember { mutableStateOf(BlockConfigStore.isSplitScreenBlockEnabled(context)) }
+
+    var activeEditor by remember { mutableStateOf<String?>(null) }
+    var channels by remember { mutableStateOf(BlockConfigStore.getStudyChannels(context)) }
+    var allowedSites by remember { mutableStateOf(BlockConfigStore.getAllowedStudyDomains(context)) }
+    var blockedSites by remember { mutableStateOf(BlockConfigStore.getBlockedWebDomains(context)) }
+
+    androidx.compose.runtime.LaunchedEffect(blockSocialNotifs) {
+        notifListenerGranted = BlockConfigStore.isNotificationListenerEnabled(context)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("STUDY & ANTI-BYPASS GUARDS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+
+            GuardToggleRow(
+                title = "Block Shorts & Reels Only",
+                subtitle = "Blocks YouTube Shorts, IG Reels, Spotlight & FB Reels. Videos & ads never blocked.",
+                checked = blockReels,
+                onCheckedChange = {
+                    blockReels = it
+                    BlockConfigStore.setBlockReelsShortsEnabled(context, it)
+                },
+            )
+            GuardToggleRow(
+                title = "Block Social Notifications",
+                subtitle = if (notifListenerGranted) "Silences Instagram, WhatsApp, X, Reddit & blocked app alerts"
+                else "Tap Allow to grant Notification Access",
+                checked = blockSocialNotifs,
+                actionLabel = if (notifListenerGranted) null else "Allow",
+                onAction = { BlockConfigStore.openNotificationListenerSettings(context) },
+                onCheckedChange = { enabled ->
+                    blockSocialNotifs = enabled
+                    BlockConfigStore.setBlockSocialNotificationsEnabled(context, enabled)
+                    if (enabled && !BlockConfigStore.isNotificationListenerEnabled(context)) {
+                        BlockConfigStore.openNotificationListenerSettings(context)
+                    }
+                },
+            )
+            GuardToggleRow(
+                title = "18+ Adult Website Blocker",
+                subtitle = "Blocks all 18+ sites (${blockedSites.size} custom + built-in list). Normal sites stay open.",
+                checked = webBlocker,
+                actionLabel = "Sites",
+                onAction = { activeEditor = "blocked_sites" },
+                onCheckedChange = {
+                    webBlocker = it
+                    BlockConfigStore.setWebsiteBlockerEnabled(context, it)
+                },
+            )
+            GuardToggleRow(
+                title = "Google SafeSearch Filter",
+                subtitle = "Forces safe=active on Google Search, blocks 18+ queries & prevents turning SafeSearch off.",
+                checked = googleSafeSearch,
+                actionLabel = "DNS Tip",
+                onAction = { activeEditor = "dns_tip" },
+                onCheckedChange = {
+                    googleSafeSearch = it
+                    BlockConfigStore.setGoogleSafeSearchEnabled(context, it)
+                },
+            )
+            GuardToggleRow(
+                title = "Block Split-Screen & PiP",
+                subtitle = "Stops floating window bypass during Strict focus",
+                checked = splitBlock,
+                onCheckedChange = {
+                    splitBlock = it
+                    BlockConfigStore.setSplitScreenBlockEnabled(context, it)
+                },
+            )
+        }
+    }
+
+    when (activeEditor) {
+        "dns_tip" -> AlertDialog(
+            onDismissRequest = { activeEditor = null },
+            title = { Text("Block All 18+ Sites System-Wide") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "lockd already enforces Google SafeSearch (safe=active) and blocks 18+ sites & queries in your browsers.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "For extra system-wide protection against every new or hidden 18+ site (even in incognito or unsupported browsers), turn on Android Private DNS:",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Settings → Network → Private DNS\nfamily.cloudflare-dns.com",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { activeEditor = null }) {
+                    Text("Got it")
+                }
+            },
+        )
+        "channels" -> YouTubeChannelsSheet(
+            entries = BlockConfigStore.getStudyChannelEntries(context),
+            onAddEntry = { entry ->
+                channels = BlockConfigStore.addStudyChannelEntry(context, entry)
+            },
+            onRemove = { name ->
+                channels = BlockConfigStore.removeStudyChannel(context, name)
+            },
+            onDismiss = { activeEditor = null },
+        )
+        "allowed_sites" -> ManageWhitelistSheet(
+            title = "Allowed Study Websites",
+            placeholder = "Domain (e.g. wikipedia.org)",
+            items = allowedSites,
+            onAdd = { d ->
+                allowedSites = (allowedSites + d.lowercase()).distinct()
+                BlockConfigStore.saveAllowedStudyDomains(context, allowedSites)
+            },
+            onRemove = { d ->
+                allowedSites = allowedSites.filterNot { it == d }
+                BlockConfigStore.saveAllowedStudyDomains(context, allowedSites)
+            },
+            onDismiss = { activeEditor = null },
+        )
+        "blocked_sites" -> ManageWhitelistSheet(
+            title = "Blocked Websites",
+            placeholder = "Domain (e.g. reddit.com)",
+            items = blockedSites,
+            onAdd = { d ->
+                blockedSites = (blockedSites + d.lowercase()).distinct()
+                BlockConfigStore.saveBlockedWebDomains(context, blockedSites)
+            },
+            onRemove = { d ->
+                blockedSites = blockedSites.filterNot { it == d }
+                BlockConfigStore.saveBlockedWebDomains(context, blockedSites)
+            },
+            onDismiss = { activeEditor = null },
+        )
+    }
+}
+
+@Composable
+private fun GuardToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction) {
+                Text(actionLabel, maxLines = 1)
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManageWhitelistSheet(
+    title: String,
+    placeholder: String,
+    items: List<String>,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember { mutableStateOf("") }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.headlineMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { if (it.length <= 60) input = it },
+                    label = { Text(placeholder) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = {
+                        val cleaned = input.trim()
+                        if (cleaned.isNotEmpty()) {
+                            onAdd(cleaned)
+                            input = ""
+                        }
+                    },
+                    enabled = input.trim().isNotEmpty(),
+                    modifier = Modifier.height(54.dp),
+                ) {
+                    Text("Add")
+                }
+            }
+            items.forEach { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(item, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { onRemove(item) }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove $item", tint = LocalLockInColors.current.strictAccent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun YouTubeChannelsSheet(
+    entries: List<StudyChannelEntry>,
+    onAddEntry: (StudyChannelEntry) -> Unit,
+    onRemove: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val extras = LocalLockInColors.current
+    var input by remember { mutableStateOf("") }
+    var resolving by remember { mutableStateOf(false) }
+    var addedBanner by remember { mutableStateOf<StudyChannelEntry?>(null) }
+    var localEntries by remember(entries) { mutableStateOf(entries) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Allowed YouTube Channels", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                text = "Paste any YouTube channel link, video link, @handle, or name. Every added channel is allowed immediately and won't be blocked in Strict Mode.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = input,
+                onValueChange = { if (it.length <= 260) input = it },
+                label = { Text("Channel link, video link, @handle, or name") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("yt_channel_link_input"),
+            )
+            Button(
+                onClick = {
+                    val raw = input.trim()
+                    if (raw.isNotEmpty() && !resolving) {
+                        resolving = true
+                        addedBanner = null
+                        scope.launch {
+                            val entry = YouTubeChannelResolver.resolve(raw)
+                            onAddEntry(entry)
+                            localEntries = listOf(entry) + localEntries.filterNot {
+                                it.displayName.equals(entry.displayName, ignoreCase = true)
+                            }
+                            addedBanner = entry
+                            input = ""
+                            resolving = false
+                        }
+                    }
+                },
+                enabled = input.trim().isNotEmpty() && !resolving,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("yt_add_channel_button"),
+            ) {
+                if (resolving) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Adding channel…")
+                } else {
+                    Text("Add & Allow Channel")
+                }
+            }
+
+            addedBanner?.let { entry ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(14.dp)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Channel allowed",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${entry.displayName} allowed",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "YouTube Study Mode enabled · Won't be blocked.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "ALLOWED CHANNELS (${localEntries.size})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            localEntries.forEach { entry ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(entry.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                        val handleHint = entry.aliases.firstOrNull { it.startsWith("@") }
+                            ?: entry.sourceUrl.takeIf { it.isNotBlank() }?.removePrefix("https://www.")?.removePrefix("https://")
+                        if (!handleHint.isNullOrBlank()) {
+                            Text(
+                                text = handleHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    IconButton(onClick = {
+                        onRemove(entry.displayName)
+                        localEntries = localEntries.filterNot { it.displayName.equals(entry.displayName, ignoreCase = true) }
+                    }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove ${entry.displayName}", tint = extras.strictAccent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+

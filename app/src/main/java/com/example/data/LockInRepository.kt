@@ -556,7 +556,7 @@ class LockInRepository(
             path = lookupRef.path
             val snap = lookupRef.get().await()
             if (!snap.exists()) {
-                return Result.failure(IllegalArgumentException("No LockIn account found with code $code."))
+                return Result.failure(IllegalArgumentException("No lockd account found with code $code."))
             }
             val friendUid = snap.getString("userId") ?: return Result.failure(IllegalStateException("Invalid friend record."))
             val friendName = snap.getString("displayName") ?: "Scholar"

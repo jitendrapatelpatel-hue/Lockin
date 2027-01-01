@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "LockIn"
+rootProject.name = "lockd"
 
 include(":app")

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -36,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.AppThemePreset
 import com.example.data.DateKeys
 import com.example.data.FocusMode
 import com.example.data.UserProfile
@@ -47,11 +50,12 @@ import com.example.ui.theme.NumericFontFamily
 fun ProfileSettingsSheet(
     userId: String,
     profile: UserProfile?,
-    darkTheme: Boolean,
-    onToggleTheme: () -> Unit,
+    themePreset: AppThemePreset,
+    onSelectTheme: (AppThemePreset) -> Unit,
     onSave: (displayName: String, dailyGoalMinutes: Int, preferredMode: FocusMode) -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit,
+    onReplayIntro: (() -> Unit)? = null,
 ) {
     var displayName by remember { mutableStateOf(profile?.displayName ?: "Scholar") }
     var goal by remember { mutableFloatStateOf((profile?.dailyGoalMinutes ?: 120L).toFloat().coerceIn(15f, 480f)) }
@@ -111,19 +115,21 @@ fun ProfileSettingsSheet(
                 }
             }
 
+            Text("App Theme", style = MaterialTheme.typography.titleSmall)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(
-                        if (darkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                        contentDescription = null,
+                AppThemePreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = themePreset == preset,
+                        onClick = { onSelectTheme(preset) },
+                        label = { Text(preset.label, maxLines = 1) },
+                        modifier = Modifier.testTag("theme_${preset.name.lowercase()}"),
                     )
-                    Text("Dark Sanctuary Theme", style = MaterialTheme.typography.titleSmall)
                 }
-                Switch(checked = darkTheme, onCheckedChange = { onToggleTheme() })
             }
 
             Button(
@@ -138,6 +144,19 @@ fun ProfileSettingsSheet(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            if (onReplayIntro != null) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onReplayIntro()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("replay_intro_button"),
+                ) {
+                    Text("Replay Intro & Study Quiz")
+                }
+            }
 
             OutlinedButton(
                 onClick = {

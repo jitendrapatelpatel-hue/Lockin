@@ -114,11 +114,12 @@ fun SocialScreen(
 ) {
     val context = LocalContext.current
     val extras = LocalLockInColors.current
-    var section by remember { mutableIntStateOf(0) } // 0 = Leaderboard, 1 = Challenges
+    var section by remember { mutableIntStateOf(0) } // 0 = Leaderboard, 1 = Groups, 2 = Challenges
     var showFriendsOnly by remember { mutableStateOf(true) }
     var sortBy by remember { mutableStateOf(LeaderboardSort.COMBINED) }
     var showAddFriendDialog by remember { mutableStateOf(false) }
     var showCreateChallengeDialog by remember { mutableStateOf(false) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
     var inspectedChallenge by remember { mutableStateOf<WeeklyChallenge?>(null) }
 
     val friendUids = remember(friends, currentUserId) {
@@ -156,13 +157,21 @@ fun SocialScreen(
                     drawableRes = R.drawable.img_challenge_banner,
                     contentDescription = "Weekly leaderboard trophy pedestals",
                     eyebrow = "WEEK ${DateKeys.currentWeekKey()}",
-                    title = if (section == 0) "Friends Leaderboard" else "Group Challenges",
-                    subtitle = if (section == 0) "Ranked by total focus time & daily streaks" else "Compete together on shared weekly goals",
+                    title = when (section) {
+                        0 -> "Friends Leaderboard"
+                        1 -> "Study Groups"
+                        else -> "Group Challenges"
+                    },
+                    subtitle = when (section) {
+                        0 -> "Ranked by total focus time & daily streaks"
+                        1 -> "Join exam groups like Regain & stay accountable"
+                        else -> "Compete together on shared weekly goals"
+                    },
                     accentColor = extras.streakAmber,
                 )
             }
 
-            // Segmented Switch: Leaderboard | Challenges
+            // Segmented Switch: Leaderboard | Groups | Challenges
             item {
                 Row(
                     modifier = Modifier
@@ -172,7 +181,7 @@ fun SocialScreen(
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
                         .padding(4.dp),
                 ) {
-                    listOf("Leaderboard", "Challenges").forEachIndexed { idx, label ->
+                    listOf("Leaderboard", "Groups", "Challenges").forEachIndexed { idx, label ->
                         val selected = section == idx
                         Surface(
                             onClick = { section = idx },
@@ -188,6 +197,7 @@ fun SocialScreen(
                                     text = label,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
                                 )
                             }
                         }
@@ -232,7 +242,7 @@ fun SocialScreen(
                                             type = "text/plain"
                                             putExtra(
                                                 Intent.EXTRA_TEXT,
-                                                "Add me on LockIn to compete on total focus time & daily streaks! My friend code is: $myCode",
+                                                "Add me on lockd to compete on total focus time & daily streaks! My friend code is: $myCode",
                                             )
                                         }
                                         context.startActivity(Intent.createChooser(share, "Share friend code"))
@@ -344,6 +354,131 @@ fun SocialScreen(
                             isMe = isMe,
                             isFriend = isFriend,
                             onRemoveFriend = { onRemoveFriend(entry.userId) },
+                        )
+                    }
+                }
+            } else if (section == 1) {
+                // Regain-style Study Groups (backed by live Firestore challenges & members)
+                item {
+                    Button(
+                        onClick = { showCreateGroupDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("create_study_group_button"),
+                    ) {
+                        Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Create Study Group")
+                    }
+                }
+
+                item {
+                    Text(
+                        "POPULAR EXAM & STUDY GROUPS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+
+                item {
+                    val groupPresets = listOf(
+                        "IIT JEE Warriors" to "Daily 6-8 AM deep problem solving group",
+                        "NEET Focus Squad" to "Zero Reels, pure NCERT & mock revision",
+                        "UPSC Discipline Club" to "Consistent daily study streaks together",
+                        "Board Exam Toppers" to "Class 10 & 12 evening focus sessions",
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        groupPresets.forEach { (gTitle, gDesc) ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .width(230.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(gTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                    Text(
+                                        gDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            onCreateCustomChallenge(
+                                                gTitle,
+                                                gDesc,
+                                                ChallengeTargetType.MINUTES,
+                                                600,
+                                                400,
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    ) {
+                                        Text("Start / Join")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Text(
+                        "ACTIVE GROUPS · TAP FOR LIVE STANDINGS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                    )
+                }
+
+                if (challenges.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.Rounded.Group, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                                Text("No active study groups yet", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "Create your own group or launch one of the exam squads above to study with friends.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(challenges, key = { "grp_${it.id}" }) { group ->
+                        ChallengeCard(
+                            challenge = group,
+                            progress = progressMap[group.id],
+                            onInspectStandings = {
+                                inspectedChallenge = group
+                                onLoadChallengeMembers(group.id)
+                            },
+                            onJoin = { onJoinChallenge(group) },
+                            onLeave = { onLeaveChallenge(group.id) },
                         )
                     }
                 }
@@ -478,6 +613,16 @@ fun SocialScreen(
             onCreate = { title, desc, type, target, xp ->
                 onCreateCustomChallenge(title, desc, type, target, xp)
                 showCreateChallengeDialog = false
+            },
+        )
+    }
+
+    if (showCreateGroupDialog) {
+        CreateChallengeDialog(
+            onDismiss = { showCreateGroupDialog = false },
+            onCreate = { title, desc, type, target, xp ->
+                onCreateCustomChallenge(title, desc.ifBlank { "lockd Study Group" }, type, target, xp)
+                showCreateGroupDialog = false
             },
         )
     }
@@ -892,7 +1037,7 @@ private fun AddFriendDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Ask a friend for their 6–8 character LockIn code shown on their Social tab.",
+                    "Ask a friend for their 6–8 character lockd code shown on their Social tab.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

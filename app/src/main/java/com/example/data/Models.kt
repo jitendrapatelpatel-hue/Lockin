@@ -21,8 +21,8 @@ enum class FocusMode(
 ) {
     STRICT(
         displayName = "Strict",
-        shortDescription = "0m Social & Games · No pause · 1.25x XP",
-        appLimitSummary = "0m allowed (blocked)",
+        shortDescription = "Your blocked apps · Shorts & 18+ only · 1.25x XP",
+        appLimitSummary = "0m Selected · Shorts off",
         maxDistractionMinutes = 0,
         xpMultiplier = 1.25f,
         allowPause = false,
@@ -30,27 +30,55 @@ enum class FocusMode(
     ),
     MODERATE(
         displayName = "Moderate",
-        shortDescription = "Max 15m distractions · 5m break · 1.0x XP",
-        appLimitSummary = "Max 15m / day",
-        maxDistractionMinutes = 15,
+        shortDescription = "Max 30m/day distractions · 5m break · 1.0x XP",
+        appLimitSummary = "Max 30m / day",
+        maxDistractionMinutes = 30,
         xpMultiplier = 1.0f,
         allowPause = true,
         emergencyPauseMinutes = 5,
     ),
     FLEXIBLE(
         displayName = "Flexible",
-        shortDescription = "Max 30m distractions · Mindful nudges",
-        appLimitSummary = "Max 30m / day",
-        maxDistractionMinutes = 30,
+        shortDescription = "No daily limit · Mindful nudges · 0.85x XP",
+        appLimitSummary = "No limit",
+        maxDistractionMinutes = 1440,
         xpMultiplier = 0.85f,
         allowPause = true,
         emergencyPauseMinutes = 15,
     );
 
+    val hasDailyLimit: Boolean get() = maxDistractionMinutes < 1440
+
     companion object {
         fun fromRaw(raw: String?): FocusMode =
             entries.firstOrNull { it.name == raw } ?: MODERATE
     }
+}
+
+enum class TimerKind(val label: String) {
+    COUNTDOWN("Timer"),
+    POMODORO("Pomodoro"),
+    STOPWATCH("Stopwatch"),
+}
+
+enum class AmbientSound(val label: String, val subtitle: String) {
+    OFF("Off", "Silence"),
+    TIDE("Tide", "Rolling ocean surf & coastal swell"),
+    BRAIN_FM("Brain.fm", "Beta-modulated deep focus waves"),
+    FOCUS_AT_WILL("Focus@Will", "Rhythmic upbeat ambient synth pulse"),
+    PORTAL("Portal", "Mountain stream & open sky wind"),
+    MYNOISE("MyNoise", "Layered Tibetan drone & subtle air"),
+    A_SOFT_MURMUR("A Soft Murmur", "Soft thunder, fireplace & night breeze"),
+    LOFI_GIRL("Lofi Girl", "Warm Rhodes chords, rain & vinyl crackle"),
+    CHILLHOP("Chillhop Music", "Mellow jazzy chords & soft boom-bap"),
+}
+
+enum class AppThemePreset(val label: String, val isDark: Boolean) {
+    OBSIDIAN("Obsidian", true),
+    MIDNIGHT("Midnight", true),
+    FOREST("Forest", true),
+    AMBER("Amber", true),
+    LIGHT("Light Paper", false),
 }
 
 enum class LeaderboardSort(val label: String) {
@@ -140,7 +168,11 @@ data class AppBlockRule(
 
     fun effectiveDailyCapFor(mode: FocusMode): Long {
         if (!enabled) return dailyLimitMinutes
-        return minOf(dailyLimitMinutes, mode.maxDistractionMinutes.toLong())
+        return when (mode) {
+            FocusMode.STRICT -> 0L
+            FocusMode.MODERATE -> minOf(dailyLimitMinutes, 30L)
+            FocusMode.FLEXIBLE -> 1440L
+        }
     }
 }
 
@@ -256,22 +288,67 @@ object LockInCatalog {
 
     val timerPresetsMinutes = listOf(15, 25, 50, 90, 120)
 
+    val defaultStudyChannels = listOf(
+        "Khan Academy",
+        "3Blue1Brown",
+        "MIT OpenCourseWare",
+        "freeCodeCamp",
+        "CrashCourse",
+        "Physics Wallah",
+        "Organic Chemistry Tutor",
+        "Fireship",
+        "Harvard",
+        "Stanford",
+        "TED-Ed",
+        "Veritasium",
+    )
+
+    val defaultAllowedStudyDomains = listOf(
+        "wikipedia.org",
+        "khanacademy.org",
+        "coursera.org",
+        "edx.org",
+        "github.com",
+        "stackoverflow.com",
+        "scholar.google.com",
+        "docs.google.com",
+        "drive.google.com",
+        "notion.so",
+        "developer.android.com",
+        "brilliant.org",
+    )
+
+    val defaultBlockedWebDomains = listOf(
+        "pornhub.com",
+        "xvideos.com",
+        "xnxx.com",
+        "xhamster.com",
+        "redtube.com",
+        "youporn.com",
+        "spankbang.com",
+        "chaturbate.com",
+        "stripchat.com",
+        "onlyfans.com",
+        "eporner.com",
+        "rule34.xxx",
+    )
+
     val distractingApps = listOf(
-        PresetDistractingApp("instagram", "Instagram", "com.instagram.android", "Social", 15),
-        PresetDistractingApp("tiktok", "TikTok", "com.zhiliaoapp.musically", "Social", 15),
-        PresetDistractingApp("x_twitter", "X (Twitter)", "com.twitter.android", "Social", 15),
-        PresetDistractingApp("reddit", "Reddit", "com.reddit.frontpage", "Social", 15),
-        PresetDistractingApp("snapchat", "Snapchat", "com.snapchat.android", "Social", 15),
-        PresetDistractingApp("facebook", "Facebook", "com.facebook.katana", "Social", 15),
-        PresetDistractingApp("youtube", "YouTube", "com.google.android.youtube", "Social", 15),
+        PresetDistractingApp("instagram", "Instagram", "com.instagram.android", "Social", 30),
+        PresetDistractingApp("tiktok", "TikTok", "com.zhiliaoapp.musically", "Social", 30),
+        PresetDistractingApp("x_twitter", "X (Twitter)", "com.twitter.android", "Social", 30),
+        PresetDistractingApp("reddit", "Reddit", "com.reddit.frontpage", "Social", 30),
+        PresetDistractingApp("snapchat", "Snapchat", "com.snapchat.android", "Social", 30),
+        PresetDistractingApp("facebook", "Facebook", "com.facebook.katana", "Social", 30),
+        PresetDistractingApp("youtube", "YouTube", "com.google.android.youtube", "Social", 30),
         PresetDistractingApp("netflix", "Netflix", "com.netflix.mediaclient", "Entertainment", 30),
-        PresetDistractingApp("discord", "Discord", "com.discord", "Messaging", 20),
+        PresetDistractingApp("discord", "Discord", "com.discord", "Messaging", 30),
         PresetDistractingApp("twitch", "Twitch", "tv.twitch.android.app", "Entertainment", 30),
-        PresetDistractingApp("roblox", "Roblox", "com.roblox.client", "Gaming", 15),
-        PresetDistractingApp("clash_royale", "Clash Royale", "com.supercell.clashroyale", "Gaming", 15),
-        PresetDistractingApp("cod_mobile", "Call of Duty Mobile", "com.activision.callofduty.shooter", "Gaming", 15),
-        PresetDistractingApp("subway_surfers", "Subway Surfers", "com.kiloo.subwaysurf", "Gaming", 15),
-        PresetDistractingApp("minecraft", "Minecraft", "com.mojang.minecraftpe", "Gaming", 15),
+        PresetDistractingApp("roblox", "Roblox", "com.roblox.client", "Gaming", 30),
+        PresetDistractingApp("clash_royale", "Clash Royale", "com.supercell.clashroyale", "Gaming", 30),
+        PresetDistractingApp("cod_mobile", "Call of Duty Mobile", "com.activision.callofduty.shooter", "Gaming", 30),
+        PresetDistractingApp("subway_surfers", "Subway Surfers", "com.kiloo.subwaysurf", "Gaming", 30),
+        PresetDistractingApp("minecraft", "Minecraft", "com.mojang.minecraftpe", "Gaming", 30),
     )
 
     val challengeTemplates = listOf(
